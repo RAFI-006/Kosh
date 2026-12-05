@@ -1,0 +1,21 @@
+# ---- macOS ----
+.DS_Store
+
+# ---- Xcode / Swift ----
+# Build output: regenerated on every build, so never commit it
+DerivedData/
+build/
+.build/
+.swiftpm/
+# Per-user Xcode settings (window layout, breakpoints)
+xcuserdata/
+*.xcuserstate
+# Local config holding your API URL and Cognito IDs. Commit only the .example file
+ios/Config.xcconfig
+
+# ---- Node / AWS CDK ----
+node_modules/
+cdk.out/
+*.js.map
+.env
+.env.*
