@@ -96,6 +96,22 @@ MVVM + Clean Architecture in local Swift packages. Dependencies point inward.
 | `Features` | Login, Lock, Home, Pay, Person, Requests, QR, Transactions, Insights, Assistant, Settings |
 | `DesignSystem` | Colours, type, cards, buttons (see `DESIGN.md`) |
 
+### Local data
+
+The backend owns the money. The app keeps a read-only copy for speed and offline viewing, and never decides a balance itself.
+
+| Data | Where | Rule |
+| --- | --- | --- |
+| Balances, transactions, payees | SwiftData cache in `Data` | Shown at once, then refreshed from the API (stale-while-revalidate); shows "as of" time |
+| Payments | Nowhere: sent straight to the API | No offline queue; if offline, the payment fails clearly |
+| Tokens, device key | Keychain / Secure Enclave | This device only, never in the database |
+| Settings | `UserDefaults` | Non-sensitive flags only |
+
+- The cache file uses Data Protection (`.complete`), so it can't be read while the phone is locked.
+- The cache is wiped on sign-out.
+- SwiftData `@Model` types live in `Data`; `Domain` keeps plain structs, and repositories map between them.
+- Added after the real API works (M3), not before.
+
 ### Backend (AWS, serverless)
 
 | Piece | Service | Job |
