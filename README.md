@@ -4,6 +4,7 @@ A working P2P banking demo for iPhone, with an agentic AI assistant that runs on
 
 - What we're building and how: [docs/PROJECT.md](docs/PROJECT.md)
 - How it should look: [docs/DESIGN.md](docs/DESIGN.md)
+- Swift & SwiftUI for Flutter developers: [docs/SWIFTUI_FOR_FLUTTER.md](docs/SWIFTUI_FOR_FLUTTER.md)
 
 ## Layout
 
