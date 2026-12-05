@@ -1,0 +1,11 @@
+// Copy to Config.xcconfig (git-ignored) and fill in.
+// `npx cdk deploy` in backend/ prints these values.
+// Note: "//" starts a comment in xcconfig files, so give the API host without "https://".
+
+DEVELOPMENT_TEAM = ABCDE12345
+PRODUCT_BUNDLE_IDENTIFIER_PREFIX = com.yourname
+
+KOSH_API_HOST = abc123.execute-api.ap-south-1.amazonaws.com
+KOSH_COGNITO_REGION = ap-south-1
+KOSH_COGNITO_USER_POOL_ID = ap-south-1_XXXXXXXXX
+KOSH_COGNITO_CLIENT_ID = xxxxxxxxxxxxxxxxxxxxxxxxxx

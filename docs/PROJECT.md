@@ -167,7 +167,8 @@ npm run seed            # creates Rafi, Amit, Priya, Rahul
 
 # iOS
 cd ../ios
-open Kosh.xcodeproj     # paste the API URL and Cognito IDs into Config.xcconfig
+cp Config.xcconfig.example Config.xcconfig   # paste the API host and Cognito IDs
+open Kosh.xcodeproj
 ```
 
 - `-mockMode` launch argument: run without AWS (used by UI tests)

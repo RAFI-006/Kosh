@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>KoshAPIHost</key>
+	<string>$(KOSH_API_HOST)</string>
+	<key>KoshCognitoRegion</key>
+	<string>$(KOSH_COGNITO_REGION)</string>
+	<key>KoshCognitoUserPoolID</key>
+	<string>$(KOSH_COGNITO_USER_POOL_ID)</string>
+	<key>KoshCognitoClientID</key>
+	<string>$(KOSH_COGNITO_CLIENT_ID)</string>
+</dict>
+</plist>

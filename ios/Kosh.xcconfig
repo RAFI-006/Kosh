@@ -1,0 +1,14 @@
+// Shared build settings for the Kosh app. Committed.
+// Your own values (team, API URL, Cognito IDs) go in Config.xcconfig,
+// which is git-ignored. Copy Config.xcconfig.example to start.
+
+PRODUCT_BUNDLE_IDENTIFIER_PREFIX = dev.kosh
+DEVELOPMENT_TEAM =
+
+// Leave empty to run against the mock server.
+KOSH_API_HOST =
+KOSH_COGNITO_REGION =
+KOSH_COGNITO_USER_POOL_ID =
+KOSH_COGNITO_CLIENT_ID =
+
+#include? "Config.xcconfig"
