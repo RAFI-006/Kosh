@@ -5,10 +5,11 @@ final class KoshUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    /// Starts signed in; the lock screen unlocks itself (Face ID auto-approves under `-uiTesting`).
     @MainActor
-    private func launchMockApp() -> XCUIApplication {
+    private func launchMockApp(_ extraArguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-mockMode", "-uiTesting"]
+        app.launchArguments = ["-mockMode", "-uiTesting"] + extraArguments
         app.launch()
         return app
     }
@@ -126,5 +127,57 @@ final class KoshUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Request sent"].waitForExistence(timeout: 5))
         app.buttons["Done"].tap()
         XCTAssertTrue(app.staticTexts["You asked"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testSignInThenSignOut() throws {
+        let app = launchMockApp(["-signedOut"])
+
+        let signIn = app.buttons["Sign in as Rafi (demo)"]
+        XCTAssertTrue(signIn.waitForExistence(timeout: 5))
+        signIn.tap()
+        XCTAssertTrue(app.navigationBars.staticTexts.matching(NSPredicate(format: "label ENDSWITH ', Rafi'")).firstMatch.waitForExistence(timeout: 5))
+
+        app.tabBars.buttons["Settings"].tap()
+        // The row is at the bottom of a lazy list: scroll until it exists.
+        let signOut = app.buttons["Sign out"]
+        for _ in 0..<4 where !signOut.exists { app.swipeUp() }
+        signOut.tap()
+
+        XCTAssertTrue(app.staticTexts["Sign out of Kosh?"].waitForExistence(timeout: 5))
+        // Two "Sign out" buttons now: the row (covered) and the dialog's.
+        let signOutButtons = app.buttons.matching(identifier: "Sign out").allElementsBoundByIndex
+        try XCTUnwrap(signOutButtons.last { $0.isHittable }).tap()
+        XCTAssertTrue(signIn.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testScanDemoCodeOpensPay() throws {
+        let app = launchMockApp()
+        let scan = app.buttons["Scan QR"]
+        XCTAssertTrue(scan.waitForExistence(timeout: 5))
+        scan.tap()
+
+        // No camera in the Simulator: use a demo code.
+        let demo = app.buttons["Demo code for @priya"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 5))
+        demo.tap()
+
+        XCTAssertTrue(app.navigationBars["Amount"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["@priya"].exists)
+    }
+
+    @MainActor
+    func testHideBalancesInSettings() throws {
+        let app = launchMockApp()
+        XCTAssertTrue(app.staticTexts["Savings"].waitForExistence(timeout: 5))
+
+        app.tabBars.buttons["Settings"].tap()
+        let toggle = app.switches["Hide balances"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        toggle.switches.firstMatch.tap()
+
+        app.tabBars.buttons["Home"].tap()
+        XCTAssertTrue(app.buttons["Show balance"].waitForExistence(timeout: 5))
     }
 }

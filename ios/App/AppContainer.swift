@@ -38,6 +38,8 @@ final class AppContainer {
     // Security
     /// Face ID before money moves. Auto-approves under `-uiTesting`, where there's no face.
     let authenticator: any UserAuthenticator
+    /// Signed out, locked or unlocked: what the app shows.
+    let session: AppSession
 
     init(config: AppConfig, router: Router = Router(), client: APIClient? = nil) {
         self.config = config
@@ -61,6 +63,28 @@ final class AppContainer {
         declineRequest = DeclineRequestUseCase(repository: paymentRequestRepository)
 
         authenticator = config.isUITesting ? ApprovingAuthenticator() : BiometricAuthenticator()
+
+        // UI tests start signed in (unless `-signedOut`), keep the session in
+        // memory, and reset display settings so runs don't leak into each other.
+        let store: any SessionStore
+        if config.isUITesting {
+            store = InMemorySessionStore(config.startsSignedOut ? nil : MockSignInService.rafi)
+            for key in [KoshSettingsKey.hideBalances, AppSession.Keys.lockEnabled, AppSession.Keys.lockAfter] {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+        } else {
+            store = KeychainSessionStore()
+        }
+        session = AppSession(
+            store: store,
+            signInService: MockSignInService(delay: config.isUITesting ? .zero : .milliseconds(400)),
+            authenticator: authenticator
+        )
+    }
+
+    /// Shown in Settings.
+    var modeLabel: String {
+        config.isMockMode ? "Demo (mock server)" : "Live (AWS)"
     }
 
     /// Everything the request screens need, bundled.
@@ -101,6 +125,8 @@ struct AppConfig: Sendable, Equatable {
     let isMockMode: Bool
     /// `-uiTesting` launch argument: no mock delay, and payments skip Face ID.
     let isUITesting: Bool
+    /// `-signedOut` with `-uiTesting`: start on the sign-in screen.
+    let startsSignedOut: Bool
     /// Delay per mock response. Zero under `-uiTesting` so UI tests run fast.
     let mockLatency: Duration
     let apiBaseURL: URL?
@@ -115,6 +141,7 @@ struct AppConfig: Sendable, Equatable {
         let host = value("KoshAPIHost")
         isMockMode = arguments.contains("-mockMode") || host.isEmpty
         isUITesting = arguments.contains("-uiTesting")
+        startsSignedOut = arguments.contains("-signedOut")
         mockLatency = isUITesting ? .zero : .milliseconds(300)
         apiBaseURL = host.isEmpty ? nil : URL(string: "https://\(host)")
         cognitoRegion = value("KoshCognitoRegion")

@@ -19,19 +19,18 @@ public struct HomeView: View {
     /// `@State` keeps one view model for the life of the screen, even when
     /// the parent rebuilds `HomeView` (like a `State` object in Flutter).
     @State private var viewModel: HomeViewModel
+    private let firstName: String?
     private let onNavigate: @MainActor (HomeRoute) -> Void
 
+    /// - Parameter firstName: Added to the greeting: "Good evening, Rafi".
     public init(
         getAccounts: GetAccountsUseCase,
         getTransactions: GetTransactionsUseCase,
+        firstName: String? = nil,
         onNavigate: @escaping @MainActor (HomeRoute) -> Void
     ) {
         _viewModel = State(initialValue: HomeViewModel(getAccounts: getAccounts, getTransactions: getTransactions))
-        self.onNavigate = onNavigate
-    }
-
-    init(viewModel: HomeViewModel, onNavigate: @escaping @MainActor (HomeRoute) -> Void) {
-        _viewModel = State(initialValue: viewModel)
+        self.firstName = firstName
         self.onNavigate = onNavigate
     }
 
@@ -53,7 +52,7 @@ public struct HomeView: View {
             .padding(.vertical, screen.h(KoshSpacing.m))
         }
         .background(KoshColor.background)
-        .navigationTitle(viewModel.greeting)
+        .navigationTitle(firstName.map { "\(viewModel.greeting), \($0)" } ?? viewModel.greeting)
         .refreshable { await viewModel.load() }
         // Runs each time Home appears (so balances are fresh after a payment)
         // and is cancelled when it goes away. Old data stays on screen meanwhile.

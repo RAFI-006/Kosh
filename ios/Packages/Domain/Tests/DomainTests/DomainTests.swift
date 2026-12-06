@@ -164,3 +164,32 @@ struct PaymentRequestUseCaseTests {
         #expect(await repository.declined == ["r1"])
     }
 }
+
+// MARK: - Pay codes
+
+struct PayCodeTests {
+    @Test func roundTrips() {
+        let code = PayCode(handle: "amit", amount: Money(paise: 25_000))
+        #expect(code.url.absoluteString == "kosh://pay?handle=amit&amount=25000")
+        #expect(PayCode(scanned: code.url.absoluteString) == code)
+        #expect(PayCode(scanned: "kosh://pay?handle=rafi") == PayCode(handle: "rafi"))
+    }
+
+    @Test func handlesAreCaseInsensitive() {
+        #expect(PayCode(scanned: " KOSH://pay?handle=Priya ")?.handle == "priya")
+    }
+
+    @Test(arguments: [
+        "https://example.com/pay?handle=amit",
+        "kosh://send?handle=amit",
+        "kosh://pay",
+        "kosh://pay?handle=",
+        "kosh://pay?handle=a%20b",
+        "kosh://pay?handle=amit&amount=-5",
+        "kosh://pay?handle=amit&amount=lots",
+        "not a code",
+    ])
+    func rejectsAnythingElse(text: String) {
+        #expect(PayCode(scanned: text) == nil)
+    }
+}

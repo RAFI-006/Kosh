@@ -2,6 +2,7 @@ import SwiftUI
 import Observation
 import Domain
 import Features
+import Core
 
 /// App-wide navigation state.
 @MainActor
@@ -22,7 +23,6 @@ final class Router {
 
     var selectedTab: Tab = .home
     var path = NavigationPath()
-    var isLocked = false
 
     /// Who the Pay tab starts with, and an id that changes each time a
     /// payment is started from elsewhere, so the Pay flow is rebuilt fresh.
@@ -42,6 +42,14 @@ final class Router {
     func show(_ tab: Tab) {
         popToRoot()
         selectedTab = tab
+    }
+
+    /// Back to a fresh Home, e.g. after signing out.
+    func reset() {
+        path = NavigationPath()
+        selectedTab = .home
+        payPreset = nil
+        payFlowID = UUID()
     }
 
     /// Opens Pay on the amount step for `person`, e.g. from their page.
@@ -73,49 +81,83 @@ final class Router {
 struct RootView: View {
     @Bindable var router: Router
     @Environment(AppContainer.self) private var container
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        if router.isLocked {
-            LockView()
-        } else {
-            TabView(selection: $router.selectedTab) {
-                NavigationStack(path: $router.path) {
-                    HomeView(
-                        getAccounts: container.getAccounts,
-                        getTransactions: container.getTransactions,
-                        onNavigate: router.handle
-                    )
-                    .navigationDestination(for: Router.Destination.self, destination: destinationView)
-                }
-                .tabItem { Label("Home", systemImage: "house") }
-                .tag(Router.Tab.home)
+        let session = container.session
 
-                // PayView has its own NavigationStack for the flow's steps.
-                PayView(
-                    findPerson: container.findPerson,
+        Group {
+            if session.phase == .signedOut {
+                LoginView(session: session, isDemo: container.config.isMockMode)
+            } else {
+                // The lock sits on top, so unlocking returns you to where you were.
+                tabs
+                    .accessibilityHidden(session.phase == .locked)
+                    .overlay {
+                        if session.phase == .locked {
+                            LockView(session: session)
+                                .transition(.opacity)
+                        }
+                    }
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: session.phase)
+        // Covers balances in the app switcher.
+        .overlay {
+            if scenePhase != .active && session.phase == .unlocked {
+                PrivacyCover()
+            }
+        }
+        .onChange(of: scenePhase) { old, new in
+            if new == .background { session.didEnterBackground() }
+            if new == .active && old == .background { session.willEnterForeground() }
+        }
+        .onChange(of: session.phase) { _, phase in
+            if phase == .signedOut { router.reset() }
+        }
+    }
+
+    private var tabs: some View {
+        TabView(selection: $router.selectedTab) {
+            NavigationStack(path: $router.path) {
+                HomeView(
                     getAccounts: container.getAccounts,
                     getTransactions: container.getTransactions,
-                    sendMoney: container.sendMoney,
-                    authenticator: container.authenticator,
-                    payee: router.payPreset,
-                    onFinish: { router.show(.home) }
+                    firstName: container.session.session?.firstName,
+                    onNavigate: router.handle
                 )
-                .id(router.payFlowID)
-                .tabItem { Label("Pay", systemImage: "indianrupeesign.circle") }
-                .tag(Router.Tab.pay)
-
-                NavigationStack { AssistantView() }
-                    .tabItem { Label("Assistant", systemImage: "sparkles") }
-                    .tag(Router.Tab.assistant)
-
-                NavigationStack { InsightsView() }
-                    .tabItem { Label("Insights", systemImage: "chart.pie") }
-                    .tag(Router.Tab.insights)
-
-                NavigationStack { SettingsView() }
-                    .tabItem { Label("Settings", systemImage: "gearshape") }
-                    .tag(Router.Tab.settings)
+                .navigationDestination(for: Router.Destination.self, destination: destinationView)
             }
+            .tabItem { Label("Home", systemImage: "house") }
+            .tag(Router.Tab.home)
+
+            // PayView has its own NavigationStack for the flow's steps.
+            PayView(
+                findPerson: container.findPerson,
+                getAccounts: container.getAccounts,
+                getTransactions: container.getTransactions,
+                sendMoney: container.sendMoney,
+                authenticator: container.authenticator,
+                payee: router.payPreset,
+                onFinish: { router.show(.home) }
+            )
+            .id(router.payFlowID)
+            .tabItem { Label("Pay", systemImage: "indianrupeesign.circle") }
+            .tag(Router.Tab.pay)
+
+            NavigationStack { AssistantView() }
+                .tabItem { Label("Assistant", systemImage: "sparkles") }
+                .tag(Router.Tab.assistant)
+
+            NavigationStack { InsightsView() }
+                .tabItem { Label("Insights", systemImage: "chart.pie") }
+                .tag(Router.Tab.insights)
+
+            NavigationStack {
+                SettingsView(session: container.session, modeLabel: container.modeLabel)
+            }
+            .tabItem { Label("Settings", systemImage: "gearshape") }
+            .tag(Router.Tab.settings)
         }
     }
 
@@ -137,7 +179,8 @@ struct RootView: View {
             RequestsView(services: container.requestServices) { person in
                 router.push(.person(person))
             }
-        case .qr: QRView()
+        case .qr:
+            QRView(me: container.session.session, findPerson: container.findPerson, onPay: router.startPayment)
         }
     }
 }

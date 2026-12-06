@@ -685,3 +685,40 @@ struct PersonViewModelTests {
         #expect(viewModel.netPaise == 45_000 - 50_000 - 18_000)
     }
 }
+
+// MARK: - QR
+
+@MainActor
+struct QRViewModelTests {
+    private func makeViewModel() -> QRViewModel {
+        QRViewModel(me: MockSignInService.rafi, findPerson: FindPersonUseCase(repository: FakePeople()))
+    }
+
+    @Test func scannedCodeFindsThePerson() async {
+        let viewModel = makeViewModel()
+        let person = await viewModel.person(for: "kosh://pay?handle=priya")
+        #expect(person == priya)
+        #expect(viewModel.message == nil)
+    }
+
+    @Test func myCodeIsMyHandle() {
+        #expect(makeViewModel().myCode == PayCode(handle: "rafi"))
+    }
+
+    @Test(arguments: [
+        ("https://evil.example/pay", "That isn't a Kosh code."),
+        ("kosh://pay?handle=rafi", "That's your own code."),
+        ("kosh://pay?handle=ghost", "No one on Kosh has the handle @ghost."),
+    ])
+    func explainsCodesItCantUse(text: String, start: String) async {
+        let viewModel = makeViewModel()
+        #expect(await viewModel.person(for: text) == nil)
+        #expect(viewModel.message?.hasPrefix(start) == true)
+    }
+
+    @Test func codeMustMatchHandleNotJustName() async {
+        // "amit" is in no one's handle except Amit's; "shah" matches his name only.
+        let viewModel = makeViewModel()
+        #expect(await viewModel.person(for: "kosh://pay?handle=shah") == nil)
+    }
+}
