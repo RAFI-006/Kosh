@@ -2,6 +2,7 @@ import Testing
 import Foundation
 import Domain
 import Core
+import AI
 @testable import Kosh
 
 @MainActor
@@ -57,6 +58,17 @@ struct RouterTests {
         let router = Router()
         #expect(router.selectedTab == .home)
         #expect(router.path.isEmpty)
+    }
+
+    @Test func assistantOpensScreensFromAnyTab() {
+        let router = Router()
+        router.selectedTab = .assistant
+        router.open(.requests)
+        #expect(router.selectedTab == .home)
+        #expect(router.path.count == 1)
+
+        router.open(.settings)
+        #expect(router.selectedTab == .settings)
     }
 
     @Test func pushAndPop() {

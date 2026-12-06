@@ -180,4 +180,33 @@ final class KoshUITests: XCTestCase {
         app.tabBars.buttons["Home"].tap()
         XCTAssertTrue(app.buttons["Show balance"].waitForExistence(timeout: 5))
     }
+
+    /// "Send Amit 500 for dinner" → draft card → Face ID → sent, then an
+    /// "Open …" button that lands on the right screen.
+    @MainActor
+    func testAssistantPaysAmitAfterConfirming() throws {
+        let app = launchMockApp()
+        app.tabBars.buttons["Assistant"].tap()
+
+        let input = app.textFields["assistantInput"]
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.tap()
+        input.typeText("Send Amit 500 for dinner")
+        app.buttons["Send message"].tap()
+
+        XCTAssertTrue(app.staticTexts["Payment to review"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Steps: findPerson, then getAccounts, then prepareTransfer"].exists)
+        app.buttons["Confirm with Face ID"].tap()
+
+        let sent = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Sent ₹ 500.00 to Amit Shah'")).firstMatch
+        XCTAssertTrue(sent.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Confirm with Face ID"].exists)
+
+        input.tap()
+        input.typeText("Open requests\n")
+        let open = app.buttons["Open Requests"]
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        open.tap()
+        XCTAssertTrue(app.navigationBars["Requests"].waitForExistence(timeout: 5))
+    }
 }

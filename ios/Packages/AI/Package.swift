@@ -9,9 +9,11 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../Domain"),
+        // Only for KoshMoney, to write amounts the Indian way in replies.
+        .package(path: "../DesignSystem"),
     ],
     targets: [
-        .target(name: "AI", dependencies: ["Domain"]),
-        .testTarget(name: "AITests", dependencies: ["AI"]),
+        .target(name: "AI", dependencies: ["Domain", "DesignSystem"]),
+        .testTarget(name: "AITests", dependencies: ["AI", "Domain"]),
     ]
 )

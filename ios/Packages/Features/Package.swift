@@ -15,6 +15,6 @@ let package = Package(
     ],
     targets: [
         .target(name: "Features", dependencies: ["Domain", "Core", "AI", "DesignSystem"]),
-        .testTarget(name: "FeaturesTests", dependencies: ["Features", "Domain", "Core"]),
+        .testTarget(name: "FeaturesTests", dependencies: ["Features", "Domain", "Core", "AI"]),
     ]
 )

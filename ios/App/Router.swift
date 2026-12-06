@@ -3,6 +3,7 @@ import Observation
 import Domain
 import Features
 import Core
+import AI
 
 /// App-wide navigation state.
 @MainActor
@@ -57,6 +58,17 @@ final class Router {
         payPreset = person
         payFlowID = UUID()
         selectedTab = .pay
+    }
+
+    /// Where an assistant's "Open …" button leads.
+    func open(_ screen: AppScreen) {
+        switch screen {
+        case .transactions: show(.home); push(.transactions)
+        case .requests: show(.home); push(.requests)
+        case .qr: show(.home); push(.qr)
+        case .insights: selectedTab = .insights
+        case .settings: selectedTab = .settings
+        }
     }
 
     /// Where a tap on Home leads.
@@ -145,7 +157,16 @@ struct RootView: View {
             .tabItem { Label("Pay", systemImage: "indianrupeesign.circle") }
             .tag(Router.Tab.pay)
 
-            NavigationStack { AssistantView() }
+            NavigationStack {
+                AssistantView(
+                    model: container.model,
+                    tools: container.assistantTools,
+                    sendMoney: container.sendMoney,
+                    requestMoney: container.requestMoney,
+                    authenticator: container.authenticator,
+                    onOpenScreen: router.open
+                )
+            }
                 .tabItem { Label("Assistant", systemImage: "sparkles") }
                 .tag(Router.Tab.assistant)
 

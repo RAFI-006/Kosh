@@ -41,6 +41,12 @@ final class AppContainer {
     /// Signed out, locked or unlocked: what the app shows.
     let session: AppSession
 
+    // Assistant
+    /// The demo model for now; Apple's on-device model later (M6).
+    let model: any ModelService
+    /// What the model may call: read-only lookups and drafts.
+    let assistantTools: AssistantTools
+
     init(config: AppConfig, router: Router = Router(), client: APIClient? = nil) {
         self.config = config
         self.router = router
@@ -63,6 +69,15 @@ final class AppContainer {
         declineRequest = DeclineRequestUseCase(repository: paymentRequestRepository)
 
         authenticator = config.isUITesting ? ApprovingAuthenticator() : BiometricAuthenticator()
+
+        model = MockModelService()
+        assistantTools = AssistantTools(
+            getAccounts: getAccounts,
+            getTransactions: getTransactions,
+            findPerson: findPerson,
+            getPersonActivity: getPersonActivity,
+            getRequests: getRequests
+        )
 
         // UI tests start signed in (unless `-signedOut`), keep the session in
         // memory, and reset display settings so runs don't leak into each other.

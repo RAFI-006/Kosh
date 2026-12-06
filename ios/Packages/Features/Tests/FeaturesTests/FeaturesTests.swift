@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import Domain
 import Core
+import AI
 @testable import Features
 
 // MARK: - Fakes
@@ -720,5 +721,149 @@ struct QRViewModelTests {
         // "amit" is in no one's handle except Amit's; "shah" matches his name only.
         let viewModel = makeViewModel()
         #expect(await viewModel.person(for: "kosh://pay?handle=shah") == nil)
+    }
+}
+
+// MARK: - Assistant
+
+@MainActor
+struct AssistantViewModelTests {
+    private let transfers = FakeTransfers()
+    private let requests = FakeRequests([])
+
+    private func makeViewModel(auth: FakeAuthenticator = FakeAuthenticator(.approved)) -> AssistantViewModel {
+        let people = FakePeople()
+        let tools = AssistantTools(
+            getAccounts: GetAccountsUseCase(repository: FakeAccounts(.success([savings, current]))),
+            getTransactions: GetTransactionsUseCase(repository: FakeTransactions(history)),
+            findPerson: FindPersonUseCase(repository: people),
+            getPersonActivity: GetPersonActivityUseCase(repository: people),
+            getRequests: GetPaymentRequestsUseCase(repository: requests),
+            now: { now },
+            calendar: calendar
+        )
+        return AssistantViewModel(
+            model: MockModelService(),
+            tools: tools,
+            sendMoney: SendMoneyUseCase(repository: transfers),
+            requestMoney: RequestMoneyUseCase(repository: requests),
+            authenticator: auth
+        )
+    }
+
+    private func lastReply(_ viewModel: AssistantViewModel) -> AssistantReply? {
+        guard case .assistant(let reply) = viewModel.messages.last?.content else { return nil }
+        return reply
+    }
+
+    private func transferDraft(_ viewModel: AssistantViewModel) -> TransferDraft? {
+        guard case .transferDraft(let draft, _) = lastReply(viewModel)?.cards.first else { return nil }
+        return draft
+    }
+
+    @Test func sendingAddsQuestionAndAnswer() async {
+        let viewModel = makeViewModel()
+        viewModel.input = "  What's my balance?  "
+        #expect(viewModel.canSend)
+
+        await viewModel.send()
+
+        #expect(viewModel.input.isEmpty)
+        #expect(viewModel.messages.count == 2)
+        #expect(viewModel.messages.first?.content == .user("What's my balance?"))
+        #expect(lastReply(viewModel)?.cards == [.accounts([savings, current])])
+        #expect(!viewModel.isThinking)
+    }
+
+    @Test func blankInputSendsNothing() async {
+        let viewModel = makeViewModel()
+        viewModel.input = "   "
+        await viewModel.send()
+        #expect(viewModel.messages.isEmpty)
+    }
+
+    @Test func draftNeedsFaceIDBeforeMoneyMoves() async throws {
+        let auth = FakeAuthenticator(.approved)
+        let viewModel = makeViewModel(auth: auth)
+        await viewModel.ask("Send Amit 500 for dinner")
+        let draft = try #require(transferDraft(viewModel))
+        #expect(viewModel.state(of: draft) == .ready)
+        #expect(await transfers.sent.isEmpty)
+
+        await viewModel.confirm(draft)
+
+        #expect(await auth.reasons == ["Send ₹ 500.00 to Amit Shah"])
+        #expect(await transfers.sent == [draft])
+        guard case .sent(let transaction) = viewModel.state(of: draft) else {
+            Issue.record("Expected sent, got \(viewModel.state(of: draft))")
+            return
+        }
+        #expect(transaction.reference == "KSH-NEW001")
+
+        // A second tap does nothing.
+        await viewModel.confirm(draft)
+        #expect(await transfers.sent.count == 1)
+    }
+
+    @Test func cancelledFaceIDSendsNothing() async throws {
+        let viewModel = makeViewModel(auth: FakeAuthenticator(.cancelled))
+        await viewModel.ask("Pay Priya 300")
+        let draft = try #require(transferDraft(viewModel))
+
+        await viewModel.confirm(draft)
+
+        #expect(viewModel.state(of: draft) == .ready)
+        #expect(await transfers.sent.isEmpty)
+    }
+
+    @Test func retryAfterNetworkFailureReusesTheDraft() async throws {
+        await transfers.set(.networkDown)
+        let viewModel = makeViewModel()
+        await viewModel.ask("Send Amit 500")
+        let draft = try #require(transferDraft(viewModel))
+
+        await viewModel.confirm(draft)
+        guard case .failed = viewModel.state(of: draft) else {
+            Issue.record("Expected failed, got \(viewModel.state(of: draft))")
+            return
+        }
+
+        await transfers.set(.success)
+        await viewModel.confirm(draft)
+        let sentIDs = await transfers.sent.map(\.id)
+        #expect(sentIDs == [draft.id, draft.id])
+    }
+
+    @Test func cancelledDraftCantBeConfirmed() async throws {
+        let viewModel = makeViewModel()
+        await viewModel.ask("Send Amit 500")
+        let draft = try #require(transferDraft(viewModel))
+
+        viewModel.cancel(draft)
+        await viewModel.confirm(draft)
+
+        #expect(viewModel.state(of: draft) == .cancelled)
+        #expect(await transfers.sent.isEmpty)
+    }
+
+    @Test func requestDraftSendsOnTap() async throws {
+        let viewModel = makeViewModel()
+        await viewModel.ask("Request 1,200 from Rahul for movie tickets")
+        guard case .requestDraft(let draft) = lastReply(viewModel)?.cards.first else {
+            Issue.record("Expected a request draft")
+            return
+        }
+        #expect(await requests.created.isEmpty)
+
+        await viewModel.send(draft)
+
+        let created = await requests.created
+        #expect(created.count == 1)
+        #expect(created.first?.0 == rahul.id)
+        #expect(created.first?.1 == Money(paise: 120_000))
+        guard case .sent = viewModel.state(of: draft) else {
+            Issue.record("Expected sent")
+            return
+        }
     }
 }
