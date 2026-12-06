@@ -1,5 +1,6 @@
 import SwiftUI
 import Observation
+import Domain
 import Features
 
 /// App-wide navigation state.
@@ -10,8 +11,11 @@ final class Router {
         case home, pay, assistant, insights, settings
     }
 
+    /// Screens pushed onto the Home stack.
     enum Destination: Hashable {
-        case person(id: String)
+        case transactions
+        /// Carries the whole `Person` so the header shows before activity loads.
+        case person(Person)
         case requests
         case qr
     }
@@ -21,7 +25,19 @@ final class Router {
     var isLocked = false
 
     func push(_ destination: Destination) { path.append(destination) }
+
+    func pop() {
+        guard !path.isEmpty else { return }
+        path.removeLast()
+    }
+
     func popToRoot() { path = NavigationPath() }
+
+    /// Switches tab and clears the Home stack, e.g. after a payment's receipt.
+    func show(_ tab: Tab) {
+        popToRoot()
+        selectedTab = tab
+    }
 }
 
 struct RootView: View {
@@ -61,6 +77,7 @@ struct RootView: View {
     @ViewBuilder
     private func destinationView(_ destination: Router.Destination) -> some View {
         switch destination {
+        case .transactions: TransactionsView()
         case .person: PersonView()
         case .requests: RequestsView()
         case .qr: QRView()
