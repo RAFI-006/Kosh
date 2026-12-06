@@ -4,6 +4,7 @@ import Domain
 import KoshData
 import Core
 import AI
+import Features
 
 /// Builds and holds the app's long-lived objects (API client, repositories,
 /// use cases, security services). Views get it from the environment.
@@ -30,6 +31,9 @@ final class AppContainer {
     let getPersonActivity: GetPersonActivityUseCase
     let sendMoney: SendMoneyUseCase
     let requestMoney: RequestMoneyUseCase
+    let getRequests: GetPaymentRequestsUseCase
+    let payRequest: PayRequestUseCase
+    let declineRequest: DeclineRequestUseCase
 
     // Security
     /// Face ID before money moves. Auto-approves under `-uiTesting`, where there's no face.
@@ -52,8 +56,24 @@ final class AppContainer {
         getPersonActivity = GetPersonActivityUseCase(repository: personRepository)
         sendMoney = SendMoneyUseCase(repository: transferRepository)
         requestMoney = RequestMoneyUseCase(repository: paymentRequestRepository)
+        getRequests = GetPaymentRequestsUseCase(repository: paymentRequestRepository)
+        payRequest = PayRequestUseCase(repository: paymentRequestRepository)
+        declineRequest = DeclineRequestUseCase(repository: paymentRequestRepository)
 
         authenticator = config.isUITesting ? ApprovingAuthenticator() : BiometricAuthenticator()
+    }
+
+    /// Everything the request screens need, bundled.
+    var requestServices: RequestServices {
+        RequestServices(
+            getRequests: getRequests,
+            requestMoney: requestMoney,
+            payRequest: payRequest,
+            declineRequest: declineRequest,
+            getAccounts: getAccounts,
+            findPerson: findPerson,
+            authenticator: authenticator
+        )
     }
 
     static func live(

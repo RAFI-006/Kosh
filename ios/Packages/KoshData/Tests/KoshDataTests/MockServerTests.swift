@@ -141,7 +141,7 @@ struct MockServerTests {
         await #expect {
             try await requests.pay("r1")
         } throws: { error in
-            if case APIError.server(409, "request_not_pending", _) = error { true } else { false }
+            if case TransferError.rejected = error { true } else { false }
         }
     }
 
@@ -155,7 +155,7 @@ struct MockServerTests {
         await #expect {
             try await requests.pay("r2")
         } throws: { error in
-            if case APIError.server(422, "not_incoming", _) = error { true } else { false }
+            if case TransferError.rejected = error { true } else { false }
         }
     }
 

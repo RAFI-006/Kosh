@@ -24,6 +24,11 @@ final class Router {
     var path = NavigationPath()
     var isLocked = false
 
+    /// Who the Pay tab starts with, and an id that changes each time a
+    /// payment is started from elsewhere, so the Pay flow is rebuilt fresh.
+    private(set) var payPreset: Person?
+    private(set) var payFlowID = UUID()
+
     func push(_ destination: Destination) { path.append(destination) }
 
     func pop() {
@@ -39,6 +44,13 @@ final class Router {
         selectedTab = tab
     }
 
+    /// Opens Pay on the amount step for `person`, e.g. from their page.
+    func startPayment(to person: Person) {
+        payPreset = person
+        payFlowID = UUID()
+        selectedTab = .pay
+    }
+
     /// Where a tap on Home leads.
     func handle(_ route: HomeRoute) {
         switch route {
@@ -46,7 +58,13 @@ final class Router {
         case .person(let person): push(.person(person))
         case .request: push(.requests)
         case .scanQR: push(.qr)
-        case .pay: selectedTab = .pay
+        case .pay:
+            // The plain Send button starts a new, empty payment.
+            if payPreset != nil {
+                payPreset = nil
+                payFlowID = UUID()
+            }
+            selectedTab = .pay
         case .assistant: selectedTab = .assistant
         }
     }
@@ -79,8 +97,10 @@ struct RootView: View {
                     getTransactions: container.getTransactions,
                     sendMoney: container.sendMoney,
                     authenticator: container.authenticator,
+                    payee: router.payPreset,
                     onFinish: { router.show(.home) }
                 )
+                .id(router.payFlowID)
                 .tabItem { Label("Pay", systemImage: "indianrupeesign.circle") }
                 .tag(Router.Tab.pay)
 
@@ -106,8 +126,17 @@ struct RootView: View {
             TransactionsView(getTransactions: container.getTransactions) { person in
                 router.push(.person(person))
             }
-        case .person: PersonView()
-        case .requests: RequestsView()
+        case .person(let person):
+            PersonView(
+                person: person,
+                getActivity: container.getPersonActivity,
+                services: container.requestServices,
+                onPay: router.startPayment
+            )
+        case .requests:
+            RequestsView(services: container.requestServices) { person in
+                router.push(.person(person))
+            }
         case .qr: QRView()
         }
     }

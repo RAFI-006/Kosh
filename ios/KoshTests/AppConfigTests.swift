@@ -80,4 +80,27 @@ struct RouterTests {
         #expect(router.selectedTab == .pay)
         #expect(router.path.isEmpty)
     }
+
+    @Test func payingSomeoneStartsAFreshFlowForThem() {
+        let router = Router()
+        let amit = Person(id: "p2", name: "Amit Shah", handle: "amit")
+        let firstFlow = router.payFlowID
+
+        router.startPayment(to: amit)
+
+        #expect(router.selectedTab == .pay)
+        #expect(router.payPreset == amit)
+        #expect(router.payFlowID != firstFlow)
+    }
+
+    @Test func sendButtonClearsAnEarlierPreset() {
+        let router = Router()
+        router.startPayment(to: Person(id: "p2", name: "Amit Shah", handle: "amit"))
+        let presetFlow = router.payFlowID
+
+        router.handle(.pay)
+
+        #expect(router.payPreset == nil)
+        #expect(router.payFlowID != presetFlow)
+    }
 }

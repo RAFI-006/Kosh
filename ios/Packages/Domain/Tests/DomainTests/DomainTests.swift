@@ -100,3 +100,67 @@ struct GetPersonActivityUseCaseTests {
         #expect(items.map(\.id) == ["transaction-t1", "transaction-t2", "transaction-t3"])
     }
 }
+
+// MARK: - Payment requests
+
+private actor RecordingRequests: PaymentRequestRepository {
+    let stored: [PaymentRequest]
+    private(set) var paid: [PaymentRequest.ID] = []
+    private(set) var declined: [PaymentRequest.ID] = []
+    init(_ stored: [PaymentRequest]) { self.stored = stored }
+
+    func requests() async throws -> [PaymentRequest] { stored }
+    func create(from personID: Person.ID, amount: Money, note: String?) async throws -> PaymentRequest { stored[0] }
+    func pay(_ requestID: PaymentRequest.ID) async throws -> Transaction {
+        paid.append(requestID)
+        let request = stored.first { $0.id == requestID }!
+        return Transaction(id: "t", reference: "KSH-1", accountID: "a1", direction: .sent, amount: request.amount,
+                           counterparty: request.counterparty, note: request.note, date: request.date)
+    }
+    func decline(_ requestID: PaymentRequest.ID) async throws -> PaymentRequest {
+        declined.append(requestID)
+        return stored.first { $0.id == requestID }!
+    }
+}
+
+struct PaymentRequestUseCaseTests {
+    private static let priya = Person(id: "p3", name: "Priya Nair", handle: "priya")
+
+    private static func request(_ id: String, _ direction: PaymentRequest.Direction, _ status: PaymentRequest.Status, age: Double) -> PaymentRequest {
+        PaymentRequest(id: id, direction: direction, counterparty: priya, amount: Money(paise: 80_000),
+                       note: nil, status: status, date: Date(timeIntervalSince1970: 1_000_000 - age))
+    }
+
+    @Test func listsNewestFirst() async throws {
+        let repository = RecordingRequests([
+            Self.request("old", .incoming, .paid, age: 100),
+            Self.request("new", .outgoing, .pending, age: 1),
+        ])
+        let list = try await GetPaymentRequestsUseCase(repository: repository).execute()
+        #expect(list.map(\.id) == ["new", "old"])
+    }
+
+    @Test func paysOnlyPendingIncoming() async throws {
+        let pending = Self.request("r1", .incoming, .pending, age: 1)
+        let mine = Self.request("r2", .outgoing, .pending, age: 1)
+        let done = Self.request("r3", .incoming, .paid, age: 1)
+        let repository = RecordingRequests([pending, mine, done])
+        let pay = PayRequestUseCase(repository: repository)
+
+        _ = try await pay.execute(pending)
+        await #expect(throws: TransferError.self) { try await pay.execute(mine) }
+        await #expect(throws: TransferError.self) { try await pay.execute(done) }
+        #expect(await repository.paid == ["r1"])
+    }
+
+    @Test func declinesOnlyPendingIncoming() async throws {
+        let pending = Self.request("r1", .incoming, .pending, age: 1)
+        let mine = Self.request("r2", .outgoing, .pending, age: 1)
+        let repository = RecordingRequests([pending, mine])
+        let decline = DeclineRequestUseCase(repository: repository)
+
+        _ = try await decline.execute(pending)
+        await #expect(throws: TransferError.self) { try await decline.execute(mine) }
+        #expect(await repository.declined == ["r1"])
+    }
+}

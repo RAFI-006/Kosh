@@ -9,13 +9,16 @@ public struct PayView: View {
     @State private var viewModel: PayViewModel
     private let onFinish: @MainActor () -> Void
 
-    /// - Parameter onFinish: Called after "Done" on the receipt, e.g. to go back Home.
+    /// - Parameters:
+    ///   - payee: Start on the amount step for this person, e.g. from their page.
+    ///   - onFinish: Called after "Done" on the receipt, e.g. to go back Home.
     public init(
         findPerson: FindPersonUseCase,
         getAccounts: GetAccountsUseCase,
         getTransactions: GetTransactionsUseCase,
         sendMoney: SendMoneyUseCase,
         authenticator: any UserAuthenticator,
+        payee: Person? = nil,
         onFinish: @escaping @MainActor () -> Void
     ) {
         _viewModel = State(initialValue: PayViewModel(
@@ -23,7 +26,8 @@ public struct PayView: View {
             getAccounts: getAccounts,
             getTransactions: getTransactions,
             sendMoney: sendMoney,
-            authenticator: authenticator
+            authenticator: authenticator,
+            payee: payee
         ))
         self.onFinish = onFinish
     }

@@ -464,3 +464,224 @@ struct PayViewModelTests {
         #expect(viewModel.draft == nil)
     }
 }
+
+// MARK: - Requests
+
+/// In-memory requests that really change status when paid or declined.
+private actor FakeRequests: PaymentRequestRepository {
+    var stored: [PaymentRequest]
+    var failPay: Error?
+    private(set) var paid: [PaymentRequest.ID] = []
+    private(set) var created: [(Person.ID, Money, String?)] = []
+
+    init(_ stored: [PaymentRequest]) { self.stored = stored }
+    func setFailPay(_ error: Error?) { failPay = error }
+
+    func requests() async throws -> [PaymentRequest] { stored }
+
+    func create(from personID: Person.ID, amount: Money, note: String?) async throws -> PaymentRequest {
+        created.append((personID, amount, note))
+        let person = [amit, priya, rahul].first { $0.id == personID }!
+        let request = PaymentRequest(id: "new", direction: .outgoing, counterparty: person, amount: amount,
+                                     note: note, status: .pending, date: now)
+        stored.insert(request, at: 0)
+        return request
+    }
+
+    func pay(_ requestID: PaymentRequest.ID) async throws -> Transaction {
+        if let failPay { throw failPay }
+        paid.append(requestID)
+        let index = stored.firstIndex { $0.id == requestID }!
+        let request = stored[index]
+        stored[index] = request.with(status: .paid)
+        return Transaction(id: "tp", reference: "KSH-REQ001", accountID: "a1", direction: .sent, amount: request.amount,
+                           counterparty: request.counterparty, note: request.note, date: now)
+    }
+
+    func decline(_ requestID: PaymentRequest.ID) async throws -> PaymentRequest {
+        let index = stored.firstIndex { $0.id == requestID }!
+        stored[index] = stored[index].with(status: .declined)
+        return stored[index]
+    }
+}
+
+private extension PaymentRequest {
+    func with(status: Status) -> PaymentRequest {
+        PaymentRequest(id: id, direction: direction, counterparty: counterparty, amount: amount,
+                       note: note, status: status, date: date)
+    }
+}
+
+private func request(_ id: String, _ direction: PaymentRequest.Direction, _ status: PaymentRequest.Status,
+                     _ person: Person, hoursAgo: Double) -> PaymentRequest {
+    PaymentRequest(id: id, direction: direction, counterparty: person, amount: Money(paise: 80_000),
+                   note: "Movie tickets", status: status, date: now.addingTimeInterval(-hoursAgo * 3600))
+}
+
+private let seededRequests = [
+    request("r1", .incoming, .pending, priya, hoursAgo: 3),
+    request("r2", .outgoing, .pending, rahul, hoursAgo: 10),
+    request("r3", .incoming, .paid, amit, hoursAgo: 60),
+    request("r4", .incoming, .declined, rahul, hoursAgo: 200),
+]
+
+private func services(
+    _ requests: FakeRequests,
+    auth: any UserAuthenticator = FakeAuthenticator(.approved)
+) -> RequestServices {
+    RequestServices(
+        getRequests: GetPaymentRequestsUseCase(repository: requests),
+        requestMoney: RequestMoneyUseCase(repository: requests),
+        payRequest: PayRequestUseCase(repository: requests),
+        declineRequest: DeclineRequestUseCase(repository: requests),
+        getAccounts: GetAccountsUseCase(repository: FakeAccounts(.success([savings]))),
+        findPerson: FindPersonUseCase(repository: FakePeople()),
+        authenticator: auth
+    )
+}
+
+@MainActor
+struct RequestsViewModelTests {
+    @Test func splitsIntoToPayWaitingAndSettled() async {
+        let viewModel = RequestsViewModel(services: services(FakeRequests(seededRequests)))
+        await viewModel.load()
+
+        #expect(viewModel.toPay.map(\.id) == ["r1"])
+        #expect(viewModel.waiting.map(\.id) == ["r2"])
+        #expect(viewModel.settled.map(\.id) == ["r3", "r4"])
+    }
+
+    @Test func declineMovesItToSettled() async {
+        let viewModel = RequestsViewModel(services: services(FakeRequests(seededRequests)))
+        await viewModel.load()
+
+        await viewModel.decline(viewModel.toPay[0])
+
+        #expect(viewModel.toPay.isEmpty)
+        #expect(viewModel.settled.first { $0.id == "r1" }?.status == .declined)
+        #expect(viewModel.errorMessage == nil)
+    }
+}
+
+@MainActor
+struct PayRequestViewModelTests {
+    @Test func paysAfterFaceIDFromTheFirstAccount() async {
+        let repository = FakeRequests(seededRequests)
+        let auth = FakeAuthenticator(.approved)
+        let viewModel = PayRequestViewModel(request: seededRequests[0], services: services(repository, auth: auth))
+        await viewModel.load()
+        #expect(viewModel.fromAccount == savings)
+
+        await viewModel.confirmAndPay()
+
+        #expect(await auth.reasons == ["Pay ₹ 800.00 to Priya Nair"])
+        #expect(await repository.paid == ["r1"])
+        #expect(viewModel.paid?.reference == "KSH-REQ001")
+    }
+
+    @Test func noFaceIDNoPayment() async {
+        let repository = FakeRequests(seededRequests)
+        let viewModel = PayRequestViewModel(request: seededRequests[0], services: services(repository, auth: FakeAuthenticator(.cancelled)))
+
+        await viewModel.confirmAndPay()
+
+        #expect(await repository.paid.isEmpty)
+        #expect(viewModel.paid == nil)
+        #expect(viewModel.errorMessage == nil)
+    }
+
+    @Test func notEnoughBalanceSaysSo() async {
+        let repository = FakeRequests(seededRequests)
+        await repository.setFailPay(TransferError.insufficientFunds)
+        let viewModel = PayRequestViewModel(request: seededRequests[0], services: services(repository))
+
+        await viewModel.confirmAndPay()
+
+        #expect(viewModel.errorMessage == "Not enough balance in this account. Nothing was deducted.")
+        #expect(viewModel.state == .idle)
+    }
+}
+
+@MainActor
+struct RequestFormViewModelTests {
+    @Test func pickPersonThenSend() async throws {
+        let repository = FakeRequests([])
+        let viewModel = RequestFormViewModel(person: nil, services: services(repository))
+        #expect(!viewModel.canSend)
+
+        viewModel.query = "rah"
+        await viewModel.search()
+        viewModel.choose(try #require(viewModel.results.first))
+        viewModel.amountText = "1200"
+        viewModel.note = " Cab share "
+        #expect(viewModel.canSend)
+
+        await viewModel.send()
+
+        #expect(viewModel.created?.counterparty == rahul)
+        let created = await repository.created
+        #expect(created.count == 1)
+        #expect(created[0].1 == Money(paise: 120_000))
+        #expect(created[0].2 == "Cab share")
+    }
+
+    @Test func fixedPersonCannotChange() {
+        let viewModel = RequestFormViewModel(person: amit, services: services(FakeRequests([])))
+        viewModel.changePerson()
+        #expect(viewModel.person == amit)
+    }
+
+    @Test func badAmountBlocksSending() {
+        let viewModel = RequestFormViewModel(person: amit, services: services(FakeRequests([])))
+        viewModel.amountText = "0"
+        #expect(viewModel.amountError != nil)
+        #expect(!viewModel.canSend)
+    }
+}
+
+// MARK: - Person
+
+private actor FakeActivity: PersonRepository {
+    let items: [PersonActivity]
+    init(_ items: [PersonActivity]) { self.items = items }
+    func search(query: String) async throws -> [Person] { [] }
+    func activity(with personID: Person.ID) async throws -> [PersonActivity] { items }
+}
+
+@MainActor
+struct PersonViewModelTests {
+    private func makeViewModel() -> PersonViewModel {
+        // Newest first, the way the backend sends it.
+        let items: [PersonActivity] = [
+            .transaction(history[0]),                                           // sent 500, today
+            .request(request("r9", .outgoing, .pending, amit, hoursAgo: 2)),     // today
+            .transaction(history[3]),                                           // sent 180, yesterday
+            .transaction(history[4]),                                           // received 450, 2 days ago
+        ]
+        return PersonViewModel(
+            person: amit,
+            getActivity: GetPersonActivityUseCase(repository: FakeActivity(items)),
+            services: services(FakeRequests([])),
+            now: { now },
+            calendar: calendar
+        )
+    }
+
+    @Test func oldestFirstGroupedByDay() async {
+        let viewModel = makeViewModel()
+        await viewModel.load()
+
+        let sections = viewModel.sections
+        #expect(sections.count == 3)
+        #expect(sections.last?.title == "Today")
+        #expect(sections.last?.items.map(\.id) == ["request-r9", "transaction-t1"])
+        #expect(sections[1].title == "Yesterday")
+    }
+
+    @Test func netCountsOnlyMoneyThatMoved() async {
+        let viewModel = makeViewModel()
+        await viewModel.load()
+        // +450 received, −500 and −180 sent; the request doesn't count.
+        #expect(viewModel.netPaise == 45_000 - 50_000 - 18_000)
+    }
+}

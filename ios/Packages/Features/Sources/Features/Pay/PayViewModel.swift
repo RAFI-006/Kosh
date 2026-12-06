@@ -42,6 +42,8 @@ final class PayViewModel {
 
     private(set) var payee: Person?
     private(set) var accounts: [Account] = []
+    /// True once a load has finished, so "no accounts" isn't shown while loading.
+    private(set) var hasLoaded = false
     var fromAccountID: Account.ID?
     var amountText = ""
     var note = "" {
@@ -67,13 +69,15 @@ final class PayViewModel {
         getAccounts: GetAccountsUseCase,
         getTransactions: GetTransactionsUseCase,
         sendMoney: SendMoneyUseCase,
-        authenticator: any UserAuthenticator
+        authenticator: any UserAuthenticator,
+        payee: Person? = nil
     ) {
         self.findPerson = findPerson
         self.getAccounts = getAccounts
         self.getTransactions = getTransactions
         self.sendMoney = sendMoney
         self.authenticator = authenticator
+        if let payee { select(payee) }
     }
 
     // MARK: - Find person
@@ -97,6 +101,7 @@ final class PayViewModel {
         if let page {
             recentPeople = page.transactions.recentPeople(limit: Self.recentCount)
         }
+        hasLoaded = true
     }
 
     var isQueryEmpty: Bool {
@@ -148,13 +153,7 @@ final class PayViewModel {
     /// Plain words for what's wrong with the amount, or `nil` if it's fine
     /// or nothing is typed yet.
     var amountError: String? {
-        guard !amountText.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
-        guard let paise = enteredPaise else { return "Enter an amount like 250 or 250.50." }
-        guard paise > 0 else { return "Enter an amount more than ₹ 0." }
-        if let fromAccount, paise > fromAccount.balance.paise {
-            return "Not enough balance in this account."
-        }
-        return nil
+        AmountRules.error(for: amountText, maxPaise: fromAccount?.balance.paise)
     }
 
     var canReview: Bool {

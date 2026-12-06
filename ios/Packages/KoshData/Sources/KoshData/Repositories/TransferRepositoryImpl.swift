@@ -16,10 +16,8 @@ public struct TransferRepositoryImpl: TransferRepository {
     /// outcome is unknown and the caller should retry the same draft.
     public func send(_ draft: TransferDraft) async throws -> Transaction {
         let endpoint = try Endpoint.transfer(TransferBodyDTO(draft), idempotencyKey: draft.id)
-        do {
-            return try await client.send(endpoint, as: TransactionDTO.self).toDomain()
-        } catch APIError.server(let status, let code, let message) where (400..<500).contains(status) {
-            throw code == "insufficient_funds" ? TransferError.insufficientFunds : TransferError.rejected(message: message)
+        return try await mappingRefusals {
+            try await client.send(endpoint, as: TransactionDTO.self).toDomain()
         }
     }
 }
