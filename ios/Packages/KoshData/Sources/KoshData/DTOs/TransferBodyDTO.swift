@@ -2,7 +2,7 @@ import Domain
 
 /// `POST /transfers` body. The draft's `id` goes in the `Idempotency-Key`
 /// header, not here.
-struct TransferBodyDTO: Encodable, Equatable {
+struct TransferBodyDTO: Codable, Equatable {
     let fromAccountId: String
     let payeeId: String
     let amountPaise: Int64
@@ -17,7 +17,7 @@ struct TransferBodyDTO: Encodable, Equatable {
 }
 
 /// `POST /requests` body.
-struct PaymentRequestBodyDTO: Encodable, Equatable {
+struct PaymentRequestBodyDTO: Codable, Equatable {
     let personId: String
     let amountPaise: Int64
     let note: String?

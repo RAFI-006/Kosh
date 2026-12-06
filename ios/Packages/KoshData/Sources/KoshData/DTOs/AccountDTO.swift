@@ -1,7 +1,7 @@
 import Domain
 
 /// `GET /accounts` item.
-struct AccountDTO: Decodable {
+struct AccountDTO: Codable {
     let id: String
     let name: String
     /// `"savings"` or `"current"`.

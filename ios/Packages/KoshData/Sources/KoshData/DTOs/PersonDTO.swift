@@ -1,7 +1,7 @@
 import Domain
 
 /// `GET /people` item, and the `counterparty` inside transactions and requests.
-struct PersonDTO: Decodable {
+struct PersonDTO: Codable {
     let id: String
     let name: String
     let handle: String

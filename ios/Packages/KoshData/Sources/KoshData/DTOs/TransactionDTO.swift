@@ -2,7 +2,7 @@ import Foundation
 import Domain
 
 /// `GET /transactions` item, and the `POST /transfers` response.
-struct TransactionDTO: Decodable {
+struct TransactionDTO: Codable {
     let id: String
     let reference: String
     let accountId: String
@@ -16,7 +16,7 @@ struct TransactionDTO: Decodable {
 }
 
 /// `GET /transactions?cursor=` response.
-struct TransactionPageDTO: Decodable {
+struct TransactionPageDTO: Codable {
     let items: [TransactionDTO]
     let nextCursor: String?
 }

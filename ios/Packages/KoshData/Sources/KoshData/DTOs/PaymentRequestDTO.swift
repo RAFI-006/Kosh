@@ -2,7 +2,7 @@ import Foundation
 import Domain
 
 /// A payment request from `/requests` endpoints.
-struct PaymentRequestDTO: Decodable {
+struct PaymentRequestDTO: Codable {
     let id: String
     /// `"incoming"` or `"outgoing"`.
     let direction: String

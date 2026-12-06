@@ -2,7 +2,7 @@ import Domain
 
 /// `GET /people/{id}/activity` item: exactly one of the two is set,
 /// as told by `type` (`"transaction"` or `"request"`).
-struct PersonActivityDTO: Decodable {
+struct PersonActivityDTO: Codable {
     let type: String
     let transaction: TransactionDTO?
     let request: PaymentRequestDTO?
