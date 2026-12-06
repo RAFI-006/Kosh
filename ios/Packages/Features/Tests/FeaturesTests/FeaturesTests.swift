@@ -867,3 +867,88 @@ struct AssistantViewModelTests {
         }
     }
 }
+
+// MARK: - Insights
+
+@MainActor
+struct InsightsViewModelTests {
+    /// December up to `now`, the same days of November, later November, and October.
+    private let month = [
+        transaction("d1", .sent, 50_000, amit, hoursAgo: 2),
+        transaction("d2", .sent, 80_000, priya, hoursAgo: 30),
+        transaction("d3", .received, 300_000, rahul, hoursAgo: 40),
+        transaction("d4", .sent, 20_000, amit, hoursAgo: 100),
+        transaction("n2", .sent, 500_000, rahul, hoursAgo: 24 * 20),  // 16 Nov
+        transaction("n1", .sent, 100_000, priya, hoursAgo: 24 * 33),  // 3 Nov
+        transaction("o1", .sent, 10_000, amit, hoursAgo: 24 * 45),    // 22 Oct
+    ]
+
+    private func makeViewModel(_ transactions: FakeTransactions) -> InsightsViewModel {
+        let people = FakePeople()
+        let tools = AssistantTools(
+            getAccounts: GetAccountsUseCase(repository: FakeAccounts(.success([savings]))),
+            getTransactions: GetTransactionsUseCase(repository: transactions),
+            findPerson: FindPersonUseCase(repository: people),
+            getPersonActivity: GetPersonActivityUseCase(repository: people),
+            getRequests: GetPaymentRequestsUseCase(repository: FakeRequests([])),
+            now: { now },
+            calendar: calendar
+        )
+        return InsightsViewModel(tools: tools, now: { now }, calendar: calendar)
+    }
+
+    @Test func thisMonthAgainstTheSameDaysLastMonth() async throws {
+        let viewModel = makeViewModel(FakeTransactions(month))
+        await viewModel.load()
+        let insight = try #require(viewModel.insight)
+
+        #expect(insight.summary.periodTitle == "December")
+        #expect(insight.summary.totalSent == Money(paise: 150_000))
+        #expect(insight.summary.totalReceived == Money(paise: 300_000))
+        #expect(insight.summary.transactionCount == 4)
+        // Only 1–6 Nov counts, not the ₹5,000 on 16 Nov.
+        #expect(insight.previous.totalSent == Money(paise: 100_000))
+        #expect(insight.sentChangePercent == 50)
+        #expect(insight.paidPeople.map(\.person) == [priya, amit])
+        #expect(insight.notes == [
+            "Most went to Priya Nair: ₹800, 53% of what you sent.",
+            "You sent 50% more than this time last month (₹1,000).",
+            "Biggest payment: ₹800 to Priya.",
+            "You received ₹1,500 more than you sent.",
+        ])
+    }
+
+    @Test func lastMonthAgainstTheWholeMonthBefore() async throws {
+        let viewModel = makeViewModel(FakeTransactions(month))
+        viewModel.month = .previous
+        await viewModel.load()
+        let insight = try #require(viewModel.insight)
+
+        #expect(insight.summary.periodTitle == "November")
+        #expect(insight.comparisonTitle == "October")
+        #expect(insight.summary.totalSent == Money(paise: 600_000))
+        #expect(insight.previous.totalSent == Money(paise: 10_000))
+        #expect(insight.biggestPayment?.id == "n2")
+    }
+
+    @Test func quietMonthHasNoNotes() async throws {
+        let viewModel = makeViewModel(FakeTransactions([]))
+        await viewModel.load()
+        let insight = try #require(viewModel.insight)
+        #expect(insight.summary.transactionCount == 0)
+        #expect(insight.sentChangePercent == nil)
+        #expect(insight.notes.isEmpty)
+    }
+
+    @Test func failureShowsMessageAndKeepsLastGoodData() async {
+        let transactions = FakeTransactions(month)
+        let viewModel = makeViewModel(transactions)
+        await viewModel.load()
+
+        await transactions.setFailing(true)
+        await viewModel.load()
+
+        #expect(viewModel.errorMessage != nil)
+        #expect(viewModel.insight?.summary.transactionCount == 4)
+    }
+}

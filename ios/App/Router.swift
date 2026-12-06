@@ -170,7 +170,9 @@ struct RootView: View {
                 .tabItem { Label("Assistant", systemImage: "sparkles") }
                 .tag(Router.Tab.assistant)
 
-            NavigationStack { InsightsView() }
+            NavigationStack {
+                InsightsView(tools: container.assistantTools) { router.selectedTab = .assistant }
+            }
                 .tabItem { Label("Insights", systemImage: "chart.pie") }
                 .tag(Router.Tab.insights)
 

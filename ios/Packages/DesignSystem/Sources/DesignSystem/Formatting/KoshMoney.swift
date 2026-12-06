@@ -45,6 +45,12 @@ public enum KoshMoney {
         return "\(p.sign)₹ \(p.rupees).\(p.paise)"
     }
 
+    /// Short, for sentences: `"₹1,200"`, or `"₹99.50"` when there are paise.
+    public static func short(paise: Int64) -> String {
+        let p = parts(paise: paise)
+        return "\(p.sign)₹\(p.rupees)" + (p.paise == "00" ? "" : ".\(p.paise)")
+    }
+
     /// Words for VoiceOver, e.g. `"1,24,560 rupees and 50 paise"`.
     public static func spoken(paise: Int64) -> String {
         let p = parts(paise: paise)

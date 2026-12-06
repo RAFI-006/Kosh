@@ -209,4 +209,29 @@ final class KoshUITests: XCTestCase {
         open.tap()
         XCTAssertTrue(app.navigationBars["Requests"].waitForExistence(timeout: 5))
     }
+
+    /// Both months load; at least one has payments in the demo data
+    /// (it spans 25 days, so which one depends on today's date).
+    @MainActor
+    func testInsightsShowsMonthsAndLeadsToAssistant() throws {
+        let app = launchMockApp()
+        app.tabBars.buttons["Insights"].tap()
+
+        let paid = app.staticTexts["Who you paid"]
+        let empty = app.staticTexts["No payments yet"]
+        XCTAssertTrue(paid.waitForExistence(timeout: 5) || empty.exists)
+        var sawPayments = paid.exists
+
+        app.buttons["Last month"].tap()
+        XCTAssertTrue(paid.waitForExistence(timeout: 5) || empty.waitForExistence(timeout: 2))
+        sawPayments = sawPayments || paid.exists
+        XCTAssertTrue(sawPayments)
+
+        if !paid.exists { app.buttons["This month"].tap() }
+        let ask = app.buttons["Ask about your spending"]
+        app.swipeUp()
+        XCTAssertTrue(ask.waitForExistence(timeout: 5))
+        ask.tap()
+        XCTAssertTrue(app.textFields["assistantInput"].waitForExistence(timeout: 5))
+    }
 }

@@ -20,6 +20,12 @@ struct KoshMoneyTests {
         #expect(KoshMoney.string(paise: -35_000) == "-₹ 350.00")
     }
 
+    @Test func shortFormDropsZeroPaise() {
+        #expect(KoshMoney.short(paise: 12_456_000) == "₹1,24,560")
+        #expect(KoshMoney.short(paise: 9_950) == "₹99.50")
+        #expect(KoshMoney.short(paise: -35_000) == "-₹350")
+    }
+
     @Test func plusOnlyForMoneyIn() {
         #expect(KoshMoney.string(paise: 50_000, sign: .plusIfPositive) == "+₹ 500.00")
         #expect(KoshMoney.string(paise: -50_000, sign: .plusIfPositive) == "-₹ 500.00")

@@ -160,11 +160,7 @@ public struct MockModelService: ModelService {
         • "Where did my money go last month?"
         """)
 
-    /// Short, for sentences: "₹1,200", or "₹99.50" when there are paise.
-    static func money(_ money: Money) -> String {
-        let parts = KoshMoney.parts(paise: money.paise)
-        return "\(parts.sign)₹\(parts.rupees)" + (parts.paise == "00" ? "" : ".\(parts.paise)")
-    }
+    static func money(_ money: Money) -> String { KoshMoney.short(paise: money.paise) }
 
     // MARK: - Understanding
 
