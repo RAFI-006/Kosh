@@ -52,6 +52,31 @@ public enum KoshMoney {
         return p.paise == "00" ? rupees : "\(rupees) and \(Int(p.paise)!) paise"
     }
 
+    /// Largest amount `paise(from:)` accepts: ₹ 1,00,00,000 (one crore).
+    public static let maxInputPaise: Int64 = 1_00_00_000_00
+
+    /// Reads what someone typed into an amount field: `"250"`, `"1,250.5"`,
+    /// `"₹ 99.99"`. Returns `nil` for anything that isn't a clear amount:
+    /// letters, two dots, more than two decimal places, or over one crore.
+    public static func paise(from input: String) -> Int64? {
+        let cleaned = input.filter { !" ,₹".contains($0) }
+        let pieces = cleaned.split(separator: ".", omittingEmptySubsequences: false)
+        guard (1...2).contains(pieces.count),
+              pieces.allSatisfy({ $0.allSatisfy(\.isASCIIDigit) }),
+              !(pieces[0].isEmpty && (pieces.count == 1 || pieces[1].isEmpty)),
+              pieces[0].count <= 9
+        else { return nil }
+
+        let rupees = Int64(pieces[0]) ?? 0
+        var fraction: Int64 = 0
+        if pieces.count == 2 {
+            guard pieces[1].count <= 2 else { return nil }
+            fraction = Int64(pieces[1].padding(toLength: 2, withPad: "0", startingAt: 0)) ?? 0
+        }
+        let total = rupees * 100 + fraction
+        return total <= maxInputPaise ? total : nil
+    }
+
     /// Last three digits, then groups of two: 12345678 → "1,23,45,678".
     /// Done by hand so it never depends on the device's locale.
     static func groupIndian(_ value: UInt64) -> String {
@@ -67,4 +92,8 @@ public enum KoshMoney {
         groups.insert(head, at: 0)
         return (groups + [tail]).joined(separator: ",")
     }
+}
+
+private extension Character {
+    var isASCIIDigit: Bool { ("0"..."9").contains(self) }
 }

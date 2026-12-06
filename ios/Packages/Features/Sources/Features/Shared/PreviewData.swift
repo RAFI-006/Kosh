@@ -31,6 +31,26 @@ enum PreviewData {
         )
     })
 
+    static let people = PeopleStub(all: [amit, priya, rahul])
+    static let transfers = TransfersStub()
+
+    struct PeopleStub: PersonRepository {
+        let all: [Person]
+        func search(query: String) async throws -> [Person] {
+            all.filter { $0.name.lowercased().contains(query.lowercased()) || $0.handle.contains(query.lowercased()) }
+        }
+        func activity(with personID: Person.ID) async throws -> [PersonActivity] { [] }
+    }
+
+    struct TransfersStub: TransferRepository {
+        func send(_ draft: TransferDraft) async throws -> Transaction {
+            Transaction(
+                id: draft.id.uuidString, reference: "KSH-PREV01", accountID: draft.fromAccountID,
+                direction: .sent, amount: draft.amount, counterparty: draft.payee, note: draft.note, date: Date()
+            )
+        }
+    }
+
     struct AccountsStub: AccountRepository {
         let value: [Account]
         func accounts() async throws -> [Account] { value }

@@ -1,6 +1,7 @@
 import Testing
 import Foundation
 import Domain
+import Core
 @testable import Kosh
 
 @MainActor
@@ -8,12 +9,21 @@ struct AppConfigTests {
     @Test func mockModeLaunchArgumentTurnsOnMockMode() {
         let config = AppConfig(arguments: ["Kosh", "-mockMode"], bundle: .main)
         #expect(config.isMockMode)
+        #expect(!config.isUITesting)
         #expect(config.mockLatency == .milliseconds(300))
     }
 
     @Test func uiTestingRemovesMockLatency() {
         let config = AppConfig(arguments: ["Kosh", "-mockMode", "-uiTesting"], bundle: .main)
+        #expect(config.isUITesting)
         #expect(config.mockLatency == .zero)
+    }
+
+    @Test func faceIDIsOnlySkippedUnderUITesting() {
+        let uiTest = AppContainer(config: AppConfig(arguments: ["Kosh", "-mockMode", "-uiTesting"], bundle: .main))
+        let normal = AppContainer(config: AppConfig(arguments: ["Kosh", "-mockMode"], bundle: .main))
+        #expect(uiTest.authenticator is ApprovingAuthenticator)
+        #expect(normal.authenticator is BiometricAuthenticator)
     }
 }
 

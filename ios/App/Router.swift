@@ -72,9 +72,17 @@ struct RootView: View {
                 .tabItem { Label("Home", systemImage: "house") }
                 .tag(Router.Tab.home)
 
-                NavigationStack { PayView() }
-                    .tabItem { Label("Pay", systemImage: "indianrupeesign.circle") }
-                    .tag(Router.Tab.pay)
+                // PayView has its own NavigationStack for the flow's steps.
+                PayView(
+                    findPerson: container.findPerson,
+                    getAccounts: container.getAccounts,
+                    getTransactions: container.getTransactions,
+                    sendMoney: container.sendMoney,
+                    authenticator: container.authenticator,
+                    onFinish: { router.show(.home) }
+                )
+                .tabItem { Label("Pay", systemImage: "indianrupeesign.circle") }
+                .tag(Router.Tab.pay)
 
                 NavigationStack { AssistantView() }
                     .tabItem { Label("Assistant", systemImage: "sparkles") }

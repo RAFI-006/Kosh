@@ -104,10 +104,8 @@ struct MockServerTests {
     @Test func transferOverBalanceFails() async throws {
         let draft = try TransferDraft(fromAccountID: "a2", payee: amit, amount: Money(paise: 4_200_001), note: nil)
 
-        await #expect {
+        await #expect(throws: TransferError.insufficientFunds) {
             try await transfers.send(draft)
-        } throws: { error in
-            if case APIError.server(422, "insufficient_funds", _) = error { true } else { false }
         }
         #expect(try await balance("a2") == Money(paise: 4_200_000))
     }
@@ -116,7 +114,7 @@ struct MockServerTests {
         let me = Person(id: "p1", name: "Rafi Uddin", handle: "rafi")
         let draft = try TransferDraft(fromAccountID: "a1", payee: me, amount: Money(paise: 100), note: nil)
 
-        await #expect(throws: APIError.server(status: 422, code: "cannot_pay_self", message: "You can't send money to yourself.")) {
+        await #expect(throws: TransferError.rejected(message: "You can't send money to yourself.")) {
             try await transfers.send(draft)
         }
     }

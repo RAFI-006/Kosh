@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import Domain
+import Core
 @testable import Features
 
 // MARK: - Fakes
@@ -128,7 +129,7 @@ struct HomeViewModelTests {
     }
 
     @Test func payAgainStopsAtLimit() {
-        let people = HomeViewModel.recentPeople(in: history, limit: 2)
+        let people = history.recentPeople(limit: 2)
         #expect(people == [amit, priya])
     }
 
@@ -248,5 +249,218 @@ struct KoshDateTextTests {
         #expect(!older.contains("2026"))
         let lastYear = KoshDateText.day(now.addingTimeInterval(-400 * 86_400), now: now, calendar: calendar)
         #expect(lastYear.contains("2025"))
+    }
+}
+
+// MARK: - Pay
+
+private struct FakePeople: PersonRepository {
+    func search(query: String) async throws -> [Person] {
+        [amit, priya, rahul].filter { $0.name.lowercased().contains(query.lowercased()) || $0.handle.contains(query) }
+    }
+    func activity(with personID: Person.ID) async throws -> [PersonActivity] { [] }
+}
+
+/// Records every draft sent and answers with `outcome`.
+private actor FakeTransfers: TransferRepository {
+    enum Outcome { case success, insufficientFunds, rejected(String), networkDown }
+    var outcome: Outcome = .success
+    private(set) var sent: [TransferDraft] = []
+
+    func set(_ outcome: Outcome) { self.outcome = outcome }
+
+    func send(_ draft: TransferDraft) async throws -> Transaction {
+        sent.append(draft)
+        switch outcome {
+        case .success:
+            return Transaction(
+                id: "new", reference: "KSH-NEW001", accountID: draft.fromAccountID, direction: .sent,
+                amount: draft.amount, counterparty: draft.payee, note: draft.note, date: now
+            )
+        case .insufficientFunds: throw TransferError.insufficientFunds
+        case .rejected(let message): throw TransferError.rejected(message: message)
+        case .networkDown: throw URLError(.notConnectedToInternet)
+        }
+    }
+}
+
+private actor FakeAuthenticator: UserAuthenticator {
+    var result: AuthenticationResult
+    private(set) var reasons: [String] = []
+    init(_ result: AuthenticationResult) { self.result = result }
+    func set(_ result: AuthenticationResult) { self.result = result }
+    func authenticate(reason: String) async -> AuthenticationResult {
+        reasons.append(reason)
+        return result
+    }
+}
+
+private let current = Account(id: "a2", name: "Current", kind: .current, lastFour: "7390", balance: Money(paise: 4_200_000))
+
+@MainActor
+struct PayViewModelTests {
+    private let transfers = FakeTransfers()
+
+    private func makeViewModel(auth: FakeAuthenticator = FakeAuthenticator(.approved)) async -> PayViewModel {
+        let viewModel = PayViewModel(
+            findPerson: FindPersonUseCase(repository: FakePeople()),
+            getAccounts: GetAccountsUseCase(repository: FakeAccounts(.success([savings, current]))),
+            getTransactions: GetTransactionsUseCase(repository: FakeTransactions(history, pageSize: 10)),
+            sendMoney: SendMoneyUseCase(repository: transfers),
+            authenticator: auth
+        )
+        await viewModel.load()
+        return viewModel
+    }
+
+    /// Picks Amit, types an amount and goes to review.
+    private func readyToConfirm(_ viewModel: PayViewModel, amount: String = "500") {
+        viewModel.select(amit)
+        viewModel.amountText = amount
+        viewModel.note = "  Dinner  "
+        viewModel.review()
+    }
+
+    @Test func loadsAccountsAndRecentPeople() async {
+        let viewModel = await makeViewModel()
+        #expect(viewModel.fromAccountID == "a1")
+        #expect(viewModel.recentPeople == [amit, priya, rahul])
+    }
+
+    @Test func searchesAndIgnoresBlankQueries() async {
+        let viewModel = await makeViewModel()
+        viewModel.query = "pri"
+        await viewModel.search()
+        #expect(viewModel.results == [priya])
+        #expect(viewModel.searchedQuery == "pri")
+
+        viewModel.query = " @ "
+        #expect(viewModel.isQueryEmpty)
+        await viewModel.search()
+        #expect(viewModel.results.isEmpty)
+    }
+
+    @Test func amountRules() async {
+        let viewModel = await makeViewModel()
+        viewModel.select(amit)
+        #expect(viewModel.path == [.amount])
+        #expect(viewModel.amountError == nil)
+        #expect(!viewModel.canReview)
+
+        viewModel.amountText = "12.345"
+        #expect(viewModel.amountError == "Enter an amount like 250 or 250.50.")
+        viewModel.amountText = "0"
+        #expect(viewModel.amountError == "Enter an amount more than ₹ 0.")
+        viewModel.amountText = "42000.01"
+        viewModel.fromAccountID = "a2"
+        #expect(viewModel.amountError == "Not enough balance in this account.")
+        viewModel.fromAccountID = "a1"
+        #expect(viewModel.amountError == nil)
+        #expect(viewModel.canReview)
+    }
+
+    @Test func noteIsCappedAndTrimmed() async {
+        let viewModel = await makeViewModel()
+        viewModel.note = String(repeating: "x", count: 80)
+        #expect(viewModel.note.count == PayViewModel.noteLimit)
+
+        readyToConfirm(viewModel)
+        #expect(viewModel.draft?.note == "Dinner")
+        #expect(viewModel.draft?.amount == Money(paise: 50_000))
+        #expect(viewModel.path == [.amount, .review])
+    }
+
+    @Test func confirmsWithFaceIDThenSends() async {
+        let auth = FakeAuthenticator(.approved)
+        let viewModel = await makeViewModel(auth: auth)
+        readyToConfirm(viewModel)
+
+        await viewModel.confirmAndSend()
+
+        #expect(await auth.reasons == ["Send ₹ 500.00 to Amit Shah"])
+        #expect(await transfers.sent.count == 1)
+        #expect(viewModel.receipt?.reference == "KSH-NEW001")
+        #expect(viewModel.sendState == .idle)
+        #expect(viewModel.sendError == nil)
+    }
+
+    @Test func cancelledFaceIDSendsNothingAndSaysNothing() async {
+        let viewModel = await makeViewModel(auth: FakeAuthenticator(.cancelled))
+        readyToConfirm(viewModel)
+
+        await viewModel.confirmAndSend()
+
+        #expect(await transfers.sent.isEmpty)
+        #expect(viewModel.receipt == nil)
+        #expect(viewModel.sendError == nil)
+    }
+
+    @Test func failedFaceIDSendsNothing() async {
+        let viewModel = await makeViewModel(auth: FakeAuthenticator(.failed(message: "Set up Face ID.")))
+        readyToConfirm(viewModel)
+
+        await viewModel.confirmAndSend()
+
+        #expect(await transfers.sent.isEmpty)
+        #expect(viewModel.sendError == "Set up Face ID.")
+    }
+
+    @Test func refusedPaymentsSayNothingWasDeducted() async {
+        let viewModel = await makeViewModel()
+        readyToConfirm(viewModel)
+
+        await transfers.set(.insufficientFunds)
+        await viewModel.confirmAndSend()
+        #expect(viewModel.sendError == "Not enough balance in this account. Nothing was deducted.")
+
+        await transfers.set(.rejected("Daily limit reached."))
+        await viewModel.confirmAndSend()
+        #expect(viewModel.sendError == "Daily limit reached. Nothing was deducted.")
+        #expect(viewModel.receipt == nil)
+    }
+
+    @Test func retryAfterNetworkFailureReusesTheDraft() async throws {
+        let viewModel = await makeViewModel()
+        readyToConfirm(viewModel)
+
+        await transfers.set(.networkDown)
+        await viewModel.confirmAndSend()
+        #expect(viewModel.sendError?.contains("won't be charged twice") == true)
+
+        // Back to the amount screen and forward again with nothing changed.
+        viewModel.path = [.amount]
+        viewModel.review()
+        await transfers.set(.success)
+        await viewModel.confirmAndSend()
+
+        let sent = await transfers.sent
+        #expect(sent.count == 2)
+        #expect(sent[0].id == sent[1].id)
+        #expect(viewModel.receipt != nil)
+    }
+
+    @Test func changedAmountIsANewPayment() async {
+        let viewModel = await makeViewModel()
+        readyToConfirm(viewModel)
+        let first = viewModel.draft?.id
+
+        viewModel.amountText = "600"
+        viewModel.review()
+
+        #expect(viewModel.draft?.id != first)
+    }
+
+    @Test func resetStartsOver() async {
+        let viewModel = await makeViewModel()
+        readyToConfirm(viewModel)
+        await viewModel.confirmAndSend()
+
+        viewModel.reset()
+
+        #expect(viewModel.path.isEmpty)
+        #expect(viewModel.receipt == nil)
+        #expect(viewModel.payee == nil)
+        #expect(viewModel.amountText.isEmpty)
+        #expect(viewModel.draft == nil)
     }
 }

@@ -55,11 +55,9 @@ public struct HomeView: View {
         .background(KoshColor.background)
         .navigationTitle(viewModel.greeting)
         .refreshable { await viewModel.load() }
-        // Runs when the screen appears and is cancelled when it goes away,
-        // like `initState` plus automatic `dispose`.
-        .task {
-            if viewModel.isFirstLoad { await viewModel.load() }
-        }
+        // Runs each time Home appears (so balances are fresh after a payment)
+        // and is cancelled when it goes away. Old data stays on screen meanwhile.
+        .task { await viewModel.load() }
     }
 
     // MARK: - Sections

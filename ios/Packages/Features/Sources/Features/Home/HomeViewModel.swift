@@ -59,7 +59,7 @@ final class HomeViewModel {
 
             self.accounts = accounts
             recentTransactions = Array(page.transactions.prefix(Self.recentCount))
-            payAgain = Self.recentPeople(in: page.transactions, limit: Self.payAgainCount)
+            payAgain = page.transactions.recentPeople(limit: Self.payAgainCount)
             errorMessage = nil
         } catch {
             // The screen went away mid-load (`CancellationError`, or
@@ -72,16 +72,5 @@ final class HomeViewModel {
 
     func subtitle(for transaction: Transaction) -> String {
         "\(transaction.summary) · \(KoshDateText.dayAndTime(transaction.date, now: now(), calendar: calendar))"
-    }
-
-    /// Distinct people, most recent first.
-    static func recentPeople(in transactions: [Transaction], limit: Int) -> [Person] {
-        var seen = Set<Person.ID>()
-        var people: [Person] = []
-        for transaction in transactions where seen.insert(transaction.counterparty.id).inserted {
-            people.append(transaction.counterparty)
-            if people.count == limit { break }
-        }
-        return people
     }
 }

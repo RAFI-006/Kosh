@@ -31,6 +31,10 @@ final class AppContainer {
     let sendMoney: SendMoneyUseCase
     let requestMoney: RequestMoneyUseCase
 
+    // Security
+    /// Face ID before money moves. Auto-approves under `-uiTesting`, where there's no face.
+    let authenticator: any UserAuthenticator
+
     init(config: AppConfig, router: Router = Router(), client: APIClient? = nil) {
         self.config = config
         self.router = router
@@ -48,6 +52,8 @@ final class AppContainer {
         getPersonActivity = GetPersonActivityUseCase(repository: personRepository)
         sendMoney = SendMoneyUseCase(repository: transferRepository)
         requestMoney = RequestMoneyUseCase(repository: paymentRequestRepository)
+
+        authenticator = config.isUITesting ? ApprovingAuthenticator() : BiometricAuthenticator()
     }
 
     static func live(
@@ -73,7 +79,9 @@ struct AppConfig: Sendable, Equatable {
     /// `-mockMode` launch argument: run against `MockServer` instead of AWS.
     /// Also on when no API host is configured, so a fresh clone just runs.
     let isMockMode: Bool
-    /// Delay per mock response. `-uiTesting` sets it to zero so UI tests run fast.
+    /// `-uiTesting` launch argument: no mock delay, and payments skip Face ID.
+    let isUITesting: Bool
+    /// Delay per mock response. Zero under `-uiTesting` so UI tests run fast.
     let mockLatency: Duration
     let apiBaseURL: URL?
     let cognitoRegion: String
@@ -86,7 +94,8 @@ struct AppConfig: Sendable, Equatable {
         }
         let host = value("KoshAPIHost")
         isMockMode = arguments.contains("-mockMode") || host.isEmpty
-        mockLatency = arguments.contains("-uiTesting") ? .zero : .milliseconds(300)
+        isUITesting = arguments.contains("-uiTesting")
+        mockLatency = isUITesting ? .zero : .milliseconds(300)
         apiBaseURL = host.isEmpty ? nil : URL(string: "https://\(host)")
         cognitoRegion = value("KoshCognitoRegion")
         cognitoUserPoolID = value("KoshCognitoUserPoolID")
