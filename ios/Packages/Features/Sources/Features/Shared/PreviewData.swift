@@ -1,0 +1,52 @@
+#if DEBUG
+import Foundation
+import Domain
+
+/// Small in-memory repositories so feature screens render in Xcode previews.
+/// The full fake backend (`MockServer`) lives in KoshData, which Features doesn't import.
+enum PreviewData {
+    static let amit = Person(id: "p2", name: "Amit Shah", handle: "amit")
+    static let priya = Person(id: "p3", name: "Priya Nair", handle: "priya")
+    static let rahul = Person(id: "p4", name: "Rahul Verma", handle: "rahul")
+
+    static let accounts = AccountsStub(value: [
+        Account(id: "a1", name: "Savings", kind: .savings, lastFour: "4821", balance: Money(paise: 12_550_000)),
+        Account(id: "a2", name: "Current", kind: .current, lastFour: "7390", balance: Money(paise: 4_200_000)),
+    ])
+
+    private static let history: [(hoursAgo: Double, Transaction.Direction, Int64, Person, String?)] = [
+        (2, .sent, 50_000, amit, "Dinner"),
+        (5, .received, 120_000, priya, "Concert tickets"),
+        (20, .sent, 35_000, rahul, "Chai and samosa"),
+        (30, .sent, 80_000, priya, nil),
+        (52, .received, 45_000, amit, "Movie"),
+        (100, .sent, 95_000, priya, "Groceries"),
+    ]
+
+    static let transactions = TransactionsStub(all: history.enumerated().map { index, item in
+        Transaction(
+            id: "t\(index)", reference: "KSH-00000\(index)", accountID: "a1",
+            direction: item.1, amount: Money(paise: item.2), counterparty: item.3,
+            note: item.4, date: Date().addingTimeInterval(-Double(item.0) * 3600)
+        )
+    })
+
+    struct AccountsStub: AccountRepository {
+        let value: [Account]
+        func accounts() async throws -> [Account] { value }
+    }
+
+    /// Pages of three, so "load more" shows in previews too.
+    struct TransactionsStub: TransactionRepository {
+        let all: [Transaction]
+        func transactions(cursor: String?) async throws -> TransactionPage {
+            let start = cursor.flatMap(Int.init) ?? 0
+            let end = min(start + 3, all.count)
+            return TransactionPage(
+                transactions: Array(all[start..<end]),
+                nextCursor: end < all.count ? String(end) : nil
+            )
+        }
+    }
+}
+#endif

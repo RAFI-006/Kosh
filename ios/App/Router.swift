@@ -38,10 +38,23 @@ final class Router {
         popToRoot()
         selectedTab = tab
     }
+
+    /// Where a tap on Home leads.
+    func handle(_ route: HomeRoute) {
+        switch route {
+        case .transactions: push(.transactions)
+        case .person(let person): push(.person(person))
+        case .request: push(.requests)
+        case .scanQR: push(.qr)
+        case .pay: selectedTab = .pay
+        case .assistant: selectedTab = .assistant
+        }
+    }
 }
 
 struct RootView: View {
     @Bindable var router: Router
+    @Environment(AppContainer.self) private var container
 
     var body: some View {
         if router.isLocked {
@@ -49,8 +62,12 @@ struct RootView: View {
         } else {
             TabView(selection: $router.selectedTab) {
                 NavigationStack(path: $router.path) {
-                    HomeView()
-                        .navigationDestination(for: Router.Destination.self, destination: destinationView)
+                    HomeView(
+                        getAccounts: container.getAccounts,
+                        getTransactions: container.getTransactions,
+                        onNavigate: router.handle
+                    )
+                    .navigationDestination(for: Router.Destination.self, destination: destinationView)
                 }
                 .tabItem { Label("Home", systemImage: "house") }
                 .tag(Router.Tab.home)
@@ -77,7 +94,10 @@ struct RootView: View {
     @ViewBuilder
     private func destinationView(_ destination: Router.Destination) -> some View {
         switch destination {
-        case .transactions: TransactionsView()
+        case .transactions:
+            TransactionsView(getTransactions: container.getTransactions) { person in
+                router.push(.person(person))
+            }
         case .person: PersonView()
         case .requests: RequestsView()
         case .qr: QRView()
