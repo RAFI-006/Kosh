@@ -1,3 +1,3 @@
-import Foundation
-
-public protocol AccountRepository {}
+public protocol AccountRepository: Sendable {
+    func accounts() async throws -> [Account]
+}

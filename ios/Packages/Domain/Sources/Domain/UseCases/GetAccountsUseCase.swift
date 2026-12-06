@@ -1,3 +1,11 @@
-import Foundation
+public struct GetAccountsUseCase: Sendable {
+    private let repository: any AccountRepository
 
-public struct GetAccountsUseCase {}
+    public init(repository: any AccountRepository) {
+        self.repository = repository
+    }
+
+    public func execute() async throws -> [Account] {
+        try await repository.accounts()
+    }
+}
