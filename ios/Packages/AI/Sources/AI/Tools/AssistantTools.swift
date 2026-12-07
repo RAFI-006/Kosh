@@ -10,6 +10,7 @@ public struct AssistantTools: Sendable {
     let findPerson: FindPersonUseCase
     let getPersonActivity: GetPersonActivityUseCase
     let getRequests: GetPaymentRequestsUseCase
+    let getPayees: GetPayeesUseCase
     let now: @Sendable () -> Date
     let calendar: Calendar
 
@@ -24,6 +25,7 @@ public struct AssistantTools: Sendable {
         findPerson: FindPersonUseCase,
         getPersonActivity: GetPersonActivityUseCase,
         getRequests: GetPaymentRequestsUseCase,
+        getPayees: GetPayeesUseCase,
         now: @escaping @Sendable () -> Date = Date.init,
         calendar: Calendar = .current
     ) {
@@ -32,6 +34,7 @@ public struct AssistantTools: Sendable {
         self.findPerson = findPerson
         self.getPersonActivity = getPersonActivity
         self.getRequests = getRequests
+        self.getPayees = getPayees
         self.now = now
         self.calendar = calendar
     }
@@ -51,7 +54,7 @@ public enum AssistantToolError: Error, Equatable, Sendable {
         case .personNotFound(let name):
             "I couldn't find anyone called \(name). Try their @handle."
         case .ambiguousPerson(let name, let people):
-            "More than one person matches \(name): \(people.map { "\($0.name) (@\($0.handle))" }.joined(separator: ", ")). Which one?"
+            "More than one person matches \(name): \(people.map { "\($0.name) (\($0.detail))" }.joined(separator: ", ")). Which one?"
         case .missingAmount(let person):
             "How much? For example: \"Pay \(person.firstName) 500\"."
         case .invalidAmount:

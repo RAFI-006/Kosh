@@ -3,7 +3,7 @@ import Core
 import Domain
 import DesignSystem
 
-/// The Pay tab: find person → amount → review → confirm → receipt.
+/// The Pay tab: pick a payee → amount → review → confirm → receipt.
 /// Owns its own navigation stack, so the flow's steps live in one view model.
 public struct PayView: View {
     @State private var viewModel: PayViewModel
@@ -14,8 +14,9 @@ public struct PayView: View {
     ///   - onFinish: Called after "Done" on the receipt, e.g. to go back Home.
     public init(
         findPerson: FindPersonUseCase,
+        getPayees: GetPayeesUseCase,
+        addPayee: AddPayeeUseCase,
         getAccounts: GetAccountsUseCase,
-        getTransactions: GetTransactionsUseCase,
         sendMoney: SendMoneyUseCase,
         authenticator: any UserAuthenticator,
         payee: Person? = nil,
@@ -23,8 +24,9 @@ public struct PayView: View {
     ) {
         _viewModel = State(initialValue: PayViewModel(
             findPerson: findPerson,
+            getPayees: getPayees,
+            addPayee: addPayee,
             getAccounts: getAccounts,
-            getTransactions: getTransactions,
             sendMoney: sendMoney,
             authenticator: authenticator,
             payee: payee
@@ -54,11 +56,12 @@ public struct PayView: View {
     }
 }
 
-// MARK: - Find person
+// MARK: - Pick a payee
 
 struct PayFindPersonView: View {
     @Environment(\.koshScreen) private var screen
     @Bindable var viewModel: PayViewModel
+    @State private var isAddingPayee = false
 
     var body: some View {
         List {
@@ -69,23 +72,32 @@ struct PayFindPersonView: View {
             }
 
             if viewModel.isQueryEmpty {
-                if viewModel.recentPeople.isEmpty {
-                    Text("Search by name, @handle or phone number.")
+                if let message = viewModel.payeesError {
+                    InfoBanner(.error, message: message)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets())
+                }
+                Section {
+                    addPayeeRow
+                }
+                if viewModel.hasLoaded && viewModel.payees.isEmpty && viewModel.payeesError == nil {
+                    Text("No payees yet. Add someone's bank account to pay them.")
                         .font(KoshFont.subhead(screen))
                         .foregroundStyle(KoshColor.textSecondary)
                         .listRowBackground(Color.clear)
-                } else {
-                    Section("Recent") { people(viewModel.recentPeople) }
+                } else if !viewModel.payees.isEmpty {
+                    Section("Your payees") { people(viewModel.payees) }
                 }
             } else if viewModel.results.isEmpty && viewModel.searchedQuery == viewModel.query {
                 ContentUnavailableView(
-                    "No one found",
+                    "Not one of your payees",
                     systemImage: "person.crop.circle.badge.questionmark",
-                    description: Text("Try a name, @handle or phone number.")
+                    description: Text("Check the name, or add them as a payee.")
                 )
                 .listRowBackground(Color.clear)
+                Section { addPayeeRow }
             } else {
-                Section("People") { people(viewModel.results) }
+                Section("Payees") { people(viewModel.results) }
             }
         }
         .listStyle(.insetGrouped)
@@ -95,7 +107,7 @@ struct PayFindPersonView: View {
         .searchable(
             text: $viewModel.query,
             placement: .navigationBarDrawer(displayMode: .always),
-            prompt: "Name, @handle or phone"
+            prompt: "Search your payees"
         )
         .autocorrectionDisabled()
         .textInputAutocapitalization(.never)
@@ -107,6 +119,28 @@ struct PayFindPersonView: View {
             await viewModel.search()
         }
         .task { await viewModel.load() }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button { isAddingPayee = true } label: {
+                    Image(systemName: "person.badge.plus")
+                }
+                .accessibilityLabel("Add payee")
+            }
+        }
+        .sheet(isPresented: $isAddingPayee) {
+            AddPayeeView(addPayee: viewModel.addPayee, authenticator: viewModel.authenticator) { payee in
+                viewModel.added(payee)
+            }
+        }
+    }
+
+    private var addPayeeRow: some View {
+        Button { isAddingPayee = true } label: {
+            Label("Add payee", systemImage: "plus.circle.fill")
+                .font(KoshFont.body(screen).weight(.medium))
+                .foregroundStyle(KoshColor.primary)
+        }
+        .accessibilityIdentifier("addPayeeRow")
     }
 
     private func people(_ list: [Person]) -> some View {
@@ -118,7 +152,7 @@ struct PayFindPersonView: View {
                         Text(person.name)
                             .font(KoshFont.body(screen).weight(.medium))
                             .foregroundStyle(KoshColor.textPrimary)
-                        Text("@\(person.handle)")
+                        Text(person.detail)
                             .font(KoshFont.subhead(screen))
                             .foregroundStyle(KoshColor.textSecondary)
                     }
@@ -132,7 +166,7 @@ struct PayFindPersonView: View {
             .buttonStyle(.plain)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(person.name)
-            .accessibilityHint("Pay @\(person.handle)")
+            .accessibilityHint("Pay \(person.detail)")
             .accessibilityAddTraits(.isButton)
         }
     }
@@ -142,8 +176,9 @@ struct PayFindPersonView: View {
 #Preview {
     PayView(
         findPerson: FindPersonUseCase(repository: PreviewData.people),
+        getPayees: GetPayeesUseCase(repository: PreviewData.payees),
+        addPayee: AddPayeeUseCase(repository: PreviewData.payees),
         getAccounts: GetAccountsUseCase(repository: PreviewData.accounts),
-        getTransactions: GetTransactionsUseCase(repository: PreviewData.transactions),
         sendMoney: SendMoneyUseCase(repository: PreviewData.transfers),
         authenticator: ApprovingAuthenticator()
     ) {}

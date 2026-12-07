@@ -114,7 +114,7 @@ struct RequestMoneySheet: View {
                     InitialsAvatar(name: person.name, size: screen.square(40))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(person.name).foregroundStyle(KoshColor.textPrimary)
-                        Text("@\(person.handle)")
+                        Text(person.detail)
                             .font(KoshFont.subhead(screen))
                             .foregroundStyle(KoshColor.textSecondary)
                     }
@@ -127,12 +127,12 @@ struct RequestMoneySheet: View {
                 ContentUnavailableView(
                     "Who should pay you?",
                     systemImage: "person.crop.circle.badge.plus",
-                    description: Text("Search by name, @handle or phone number.")
+                    description: Text("Search your payees by name.")
                 )
             }
         }
         .scrollContentBackground(.hidden)
-        .searchable(text: $viewModel.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Name, @handle or phone")
+        .searchable(text: $viewModel.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search your payees")
         .autocorrectionDisabled()
         .textInputAutocapitalization(.never)
         .task(id: viewModel.query) {

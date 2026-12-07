@@ -6,7 +6,8 @@ import Foundation
 /// through `Endpoint`, get encoded to JSON, and come back as JSON that the
 /// real DTOs decode. Only the network is fake.
 ///
-/// You are signed in as Rafi. Amit, Priya and Rahul are the other demo users.
+/// You are signed in as Rafi. Amit, Priya and Rahul are your payees (and
+/// on Kosh too, so requests work); payees you add live here until the app quits.
 /// Money really moves: transfers debit the balance, and the same
 /// `Idempotency-Key` never pays twice. State lives until the app quits.
 public actor MockServer: HTTPTransport {
@@ -18,10 +19,15 @@ public actor MockServer: HTTPTransport {
     private struct MockPerson {
         let id: String
         let name: String
-        let handle: String
-        let phone: String
+        /// `nil` for a payee added by account number: not on Kosh.
+        let handle: String?
+        let phone: String?
+        let accountNumber: String?
+        let ifsc: String?
 
-        var dto: PersonDTO { PersonDTO(id: id, name: name, handle: handle) }
+        var dto: PersonDTO {
+            PersonDTO(id: id, name: name, handle: handle, accountLastFour: accountNumber.map { String($0.suffix(4)) }, ifsc: ifsc)
+        }
     }
 
     private struct MockAccount {
@@ -37,17 +43,19 @@ public actor MockServer: HTTPTransport {
     }
 
     private static let meID = "p1"
-    private static let people: [MockPerson] = [
-        MockPerson(id: "p1", name: "Rafi Uddin", handle: "rafi", phone: "+919800000001"),
-        MockPerson(id: "p2", name: "Amit Shah", handle: "amit", phone: "+919800000002"),
-        MockPerson(id: "p3", name: "Priya Nair", handle: "priya", phone: "+919800000003"),
-        MockPerson(id: "p4", name: "Rahul Verma", handle: "rahul", phone: "+919800000004"),
+    private static let seedPeople: [MockPerson] = [
+        MockPerson(id: "p1", name: "Rafi Uddin", handle: "rafi", phone: "+919800000001", accountNumber: nil, ifsc: nil),
+        MockPerson(id: "p2", name: "Amit Shah", handle: "amit", phone: "+919800000002", accountNumber: "50100234567890", ifsc: "HDFC0001234"),
+        MockPerson(id: "p3", name: "Priya Nair", handle: "priya", phone: "+919800000003", accountNumber: "004301556789", ifsc: "ICIC0004321"),
+        MockPerson(id: "p4", name: "Rahul Verma", handle: "rahul", phone: "+919800000004", accountNumber: "32145678901", ifsc: "SBIN0007788"),
     ]
 
     private let now: @Sendable () -> Date
     private let latency: Duration
 
     private var accounts: [MockAccount]
+    /// You, then your payees, oldest first.
+    private var people = MockServer.seedPeople
     /// Newest first.
     private var transactions: [TransactionDTO]
     /// Newest first.
@@ -88,6 +96,10 @@ public actor MockServer: HTTPTransport {
                 return try respond(url, accounts.map(\.dto))
             case ("GET", "transactions", nil, nil):
                 return try respond(url, transactionPage(cursor: query.value("cursor")))
+            case ("GET", "payees", nil, nil):
+                return try respond(url, people.filter { $0.id != Self.meID }.map(\.dto))
+            case ("POST", "payees", nil, nil):
+                return try respond(url, addPayee(request), status: 201)
             case ("GET", "people", nil, nil):
                 return try respond(url, searchPeople(query.value("query") ?? ""))
             case ("GET", "people", let personID?, "activity"):
@@ -129,7 +141,7 @@ public actor MockServer: HTTPTransport {
         )
     }
 
-    /// Matches name, handle or phone digits; never returns you.
+    /// Searches your payees by name, handle or phone digits; never returns you.
     private func searchPeople(_ rawQuery: String) -> [PersonDTO] {
         var query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if query.hasPrefix("@") { query.removeFirst() }
@@ -138,14 +150,34 @@ public actor MockServer: HTTPTransport {
         let digits = query.filter { !" +-".contains($0) }
         let isPhone = !digits.isEmpty && digits.allSatisfy(\.isNumber)
 
-        return Self.people
+        return people
             .filter { $0.id != Self.meID }
             .filter { person in
                 person.name.lowercased().contains(query)
-                    || person.handle.contains(query)
-                    || (isPhone && person.phone.contains(digits))
+                    || (person.handle?.contains(query) ?? false)
+                    || (isPhone && (person.phone?.contains(digits) ?? false))
             }
             .map(\.dto)
+    }
+
+    /// Checks the details again (the server never trusts the app) and adds
+    /// the payee. The same account and IFSC can't be added twice.
+    private func addPayee(_ request: URLRequest) throws -> PersonDTO {
+        let body = try decodeBody(NewPayeeBodyDTO.self, from: request)
+        let name = body.name.trimmingCharacters(in: .whitespaces)
+        let ifsc = body.ifsc.uppercased()
+        guard (2...50).contains(name.count),
+              (9...18).contains(body.accountNumber.count), body.accountNumber.allSatisfy(\.isNumber),
+              ifsc.wholeMatch(of: /[A-Z]{4}0[A-Z0-9]{6}/) != nil
+        else {
+            throw MockFailure(422, "invalid_payee", "Check the name, account number and IFSC.")
+        }
+        if let existing = people.first(where: { $0.accountNumber == body.accountNumber && $0.ifsc == ifsc }) {
+            throw MockFailure(409, "payee_exists", "\(existing.name) is already one of your payees.")
+        }
+        let payee = MockPerson(id: makeID("p"), name: name, handle: nil, phone: nil, accountNumber: body.accountNumber, ifsc: ifsc)
+        people.append(payee)
+        return payee.dto
     }
 
     /// Newest first, like every other list; the use case sorts for display.
@@ -186,6 +218,9 @@ public actor MockServer: HTTPTransport {
         let from = try person(body.personId)
         guard from.id != Self.meID else {
             throw MockFailure(422, "cannot_request_self", "You can't request money from yourself.")
+        }
+        guard from.handle != nil else {
+            throw MockFailure(422, "not_on_kosh", "\(from.name) isn't on Kosh, so they can't get requests. You can still pay them.")
         }
         guard body.amountPaise > 0 else {
             throw MockFailure(422, "invalid_amount", "Amount must be more than zero.")
@@ -269,7 +304,7 @@ public actor MockServer: HTTPTransport {
     }
 
     private func person(_ id: String) throws -> MockPerson {
-        guard let person = Self.people.first(where: { $0.id == id }) else {
+        guard let person = people.first(where: { $0.id == id }) else {
             throw MockFailure(404, "person_not_found", "That person doesn't exist.")
         }
         return person
@@ -352,7 +387,7 @@ extension MockServer {
         requests: [PaymentRequestDTO]
     ) {
         func ago(hours: Double) -> Date { now.addingTimeInterval(-hours * 3600) }
-        func dto(_ id: String) -> PersonDTO { people.first { $0.id == id }!.dto }
+        func dto(_ id: String) -> PersonDTO { seedPeople.first { $0.id == id }!.dto }
 
         let accounts = [
             MockAccount(id: "a1", name: "Savings", kind: "savings", lastFour: "4821", balancePaise: 12_550_000),

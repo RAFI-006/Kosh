@@ -23,6 +23,7 @@ final class AppContainer {
     let personRepository: any PersonRepository
     let transferRepository: any TransferRepository
     let paymentRequestRepository: any PaymentRequestRepository
+    let payeeRepository: any PayeeRepository
 
     // Use cases, what the screens call
     let getAccounts: GetAccountsUseCase
@@ -34,6 +35,8 @@ final class AppContainer {
     let getRequests: GetPaymentRequestsUseCase
     let payRequest: PayRequestUseCase
     let declineRequest: DeclineRequestUseCase
+    let getPayees: GetPayeesUseCase
+    let addPayee: AddPayeeUseCase
 
     // Security
     /// Face ID before money moves. Auto-approves under `-uiTesting`, where there's no face.
@@ -42,7 +45,7 @@ final class AppContainer {
     let session: AppSession
 
     // Assistant
-    /// The demo model for now; Apple's on-device model later (M6).
+    /// Apple's on-device model where the phone has it, else the demo model.
     let model: any ModelService
     /// What the model may call: read-only lookups and drafts.
     let assistantTools: AssistantTools
@@ -57,6 +60,7 @@ final class AppContainer {
         personRepository = PersonRepositoryImpl(client: client)
         transferRepository = TransferRepositoryImpl(client: client)
         paymentRequestRepository = PaymentRequestRepositoryImpl(client: client)
+        payeeRepository = PayeeRepositoryImpl(client: client)
 
         getAccounts = GetAccountsUseCase(repository: accountRepository)
         getTransactions = GetTransactionsUseCase(repository: transactionRepository)
@@ -67,16 +71,19 @@ final class AppContainer {
         getRequests = GetPaymentRequestsUseCase(repository: paymentRequestRepository)
         payRequest = PayRequestUseCase(repository: paymentRequestRepository)
         declineRequest = DeclineRequestUseCase(repository: paymentRequestRepository)
+        getPayees = GetPayeesUseCase(repository: payeeRepository)
+        addPayee = AddPayeeUseCase(repository: payeeRepository)
 
         authenticator = config.isUITesting ? ApprovingAuthenticator() : BiometricAuthenticator()
 
-        model = MockModelService()
+        model = Self.makeModel(for: config)
         assistantTools = AssistantTools(
             getAccounts: getAccounts,
             getTransactions: getTransactions,
             findPerson: findPerson,
             getPersonActivity: getPersonActivity,
-            getRequests: getRequests
+            getRequests: getRequests,
+            getPayees: getPayees
         )
 
         // UI tests start signed in (unless `-signedOut`), keep the session in
@@ -120,6 +127,16 @@ final class AppContainer {
         bundle: Bundle = .main
     ) -> AppContainer {
         AppContainer(config: AppConfig(arguments: arguments, bundle: bundle))
+    }
+
+    /// Apple Intelligence when this phone has it on and ready; the pattern-
+    /// matching demo model otherwise, and always under `-uiTesting` so UI
+    /// tests get the same answers every run. Checked once at launch.
+    private static func makeModel(for config: AppConfig) -> any ModelService {
+        if !config.isUITesting, #available(iOS 26.0, *), FoundationModelService.isAvailable {
+            return FoundationModelService()
+        }
+        return MockModelService()
     }
 
     /// Mock mode, or no API host configured: in-memory `MockServer` with a

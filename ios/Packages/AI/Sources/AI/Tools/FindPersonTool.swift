@@ -10,7 +10,7 @@ extension AssistantTools {
         let query = name.lowercased().trimmingPrefix("@")
         if found.count == 1 { return found[0] }
         // Several matches: an exact handle or first name wins.
-        let exact = found.filter { $0.handle == query || $0.firstName.lowercased() == query || $0.name.lowercased() == query }
+        let exact = found.filter { $0.handle == String(query) || $0.firstName.lowercased() == query || $0.name.lowercased() == query }
         if exact.count == 1 { return exact[0] }
         if found.isEmpty { throw .personNotFound(name) }
         throw .ambiguousPerson(name, found)

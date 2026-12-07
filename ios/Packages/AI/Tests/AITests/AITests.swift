@@ -36,9 +36,20 @@ private struct FakePeople: PersonRepository {
     let people: [Person]
     func search(query: String) async throws -> [Person] {
         let query = query.lowercased()
-        return people.filter { $0.name.lowercased().contains(query) || $0.handle.contains(query) }
+        return people.filter { $0.name.lowercased().contains(query) || ($0.handle?.contains(query) ?? false) }
     }
     func activity(with personID: Person.ID) async throws -> [PersonActivity] { [] }
+}
+
+/// Serves `all` as stored (out of order: the use case sorts), or fails.
+private struct FakePayees: PayeeRepository {
+    let all: [Person]
+    var failing = false
+    func payees() async throws -> [Person] {
+        if failing { throw FakeError() }
+        return all
+    }
+    func add(_ payee: NewPayee) async throws -> Person { throw FakeError() }
 }
 
 private struct FakeRequests: PaymentRequestRepository {
@@ -102,6 +113,8 @@ private func makeTools(
     accounts: [Account] = [savings, current],
     transactions: FakeTransactions = FakeTransactions(history),
     people: [Person] = [amit, priya, rahul],
+    payees: [Person] = [rahul, amit, priya],
+    payeesFailing: Bool = false,
     failing: Bool = false
 ) -> AssistantTools {
     AssistantTools(
@@ -110,6 +123,7 @@ private func makeTools(
         findPerson: FindPersonUseCase(repository: FakePeople(people: people)),
         getPersonActivity: GetPersonActivityUseCase(repository: FakePeople(people: people)),
         getRequests: GetPaymentRequestsUseCase(repository: FakeRequests(all: requests)),
+        getPayees: GetPayeesUseCase(repository: FakePayees(all: payees, failing: payeesFailing)),
         now: { now },
         calendar: calendar
     )
@@ -229,6 +243,14 @@ struct AssistantToolsTests {
         #expect(try await tools.pendingRequests(.incoming).map(\.id) == ["r1"])
     }
 
+    @Test func payeesComeAToZ() async throws {
+        #expect(try await makeTools().payees() == [amit, priya, rahul])
+    }
+
+    @Test func payeesThatDontLoadAreUnavailable() async {
+        await #expect(throws: AssistantToolError.unavailable) { try await makeTools(payeesFailing: true).payees() }
+    }
+
     @Test func screensByWord() {
         let tools = makeTools()
         #expect(tools.screen(named: "History") == .transactions)
@@ -303,6 +325,26 @@ struct MockModelServiceTests {
         #expect(reply.text == "You sent ₹1,250 and received ₹0 last month. Most went to Priya: ₹950.")
     }
 
+    @Test(arguments: ["Show my payees", "who can I pay?", "List payees"])
+    func listsPayees(_ message: String) async {
+        let reply = await model.respond(to: message, tools: makeTools())
+        #expect(reply.text == "You have 3 payees. Tap one to pay them.")
+        #expect(reply.cards == [.payees([amit, priya, rahul])])
+        #expect(reply.steps == ["getPayees"])
+    }
+
+    @Test func noPayeesYet() async {
+        let reply = await model.respond(to: "Show my payees", tools: makeTools(payees: []))
+        #expect(reply.text == "You haven't added any payees yet. Add one from the Pay tab.")
+        #expect(reply.cards.isEmpty)
+    }
+
+    @Test func payeesOfflineSaysSo() async {
+        let reply = await model.respond(to: "Show my payees", tools: makeTools(payeesFailing: true))
+        #expect(reply.text == AssistantToolError.unavailable.message)
+        #expect(reply.cards.isEmpty)
+    }
+
     @Test func opensScreens() async {
         let reply = await model.respond(to: "Open requests", tools: makeTools())
         #expect(reply.cards == [.openScreen(.requests)])
@@ -313,3 +355,100 @@ struct MockModelServiceTests {
         #expect(reply == MockModelService.help)
     }
 }
+
+#if canImport(FoundationModels)
+/// The tools Apple's model calls, run directly: no model needed, so these
+/// check the Swift side (cards, drafts, errors) that keeps the model honest.
+struct FoundationToolsTests {
+    let collector = ReplyCollector()
+
+    @Test func preparePaymentMakesADraftCardOnly() async throws {
+        guard #available(iOS 26.0, *) else { return }
+        let tool = PreparePaymentTool(tools: makeTools(), collector: collector)
+        let said = try await tool.call(arguments: .init(person: "Amit", amount: "₹500", note: "dinner"))
+        let (cards, steps) = await collector.take()
+        guard case .transferDraft(let draft, let from) = cards.first else {
+            Issue.record("expected a draft card, got \(cards)")
+            return
+        }
+        #expect(draft.payee == amit)
+        #expect(draft.amount == Money(paise: 50_000))
+        #expect(draft.note == "dinner")
+        #expect(from == savings)
+        #expect(steps == ["findPerson", "getAccounts", "prepareTransfer"])
+        #expect(said.contains("Not sent"))
+    }
+
+    @Test func preparePaymentRejectsAWordAmount() async throws {
+        guard #available(iOS 26.0, *) else { return }
+        let tool = PreparePaymentTool(tools: makeTools(), collector: collector)
+        let said = try await tool.call(arguments: .init(person: "Amit", amount: "five hundred", note: nil))
+        #expect(said == AssistantToolError.invalidAmount.message)
+        #expect(await collector.take().0.isEmpty)
+    }
+
+    @Test func preparePaymentAsksForAMissingAmount() async throws {
+        guard #available(iOS 26.0, *) else { return }
+        let tool = PreparePaymentTool(tools: makeTools(), collector: collector)
+        let said = try await tool.call(arguments: .init(person: "Amit", amount: nil, note: nil))
+        #expect(said == AssistantToolError.missingAmount(amit).message)
+        #expect(await collector.take().0.isEmpty)
+    }
+
+    @Test func prepareRequestMakesADraftCard() async throws {
+        guard #available(iOS 26.0, *) else { return }
+        let tool = PrepareRequestTool(tools: makeTools(), collector: collector)
+        _ = try await tool.call(arguments: .init(person: "rahul", amount: "1.2k", note: nil))
+        guard case .requestDraft(let draft) = await collector.take().0.first else {
+            Issue.record("expected a request draft")
+            return
+        }
+        #expect(draft.person == rahul)
+        #expect(draft.amount == Money(paise: 120_000))
+    }
+
+    @Test func balancesCardHoldsLoadedAccounts() async throws {
+        guard #available(iOS 26.0, *) else { return }
+        let said = try await BalanceTool(tools: makeTools(), collector: collector).call(arguments: .init())
+        #expect(await collector.take().0 == [.accounts([savings, current])])
+        #expect(said.hasPrefix("Total ₹6,000 across 2 accounts."))
+    }
+
+    @Test func payeesCardHoldsSortedPayees() async throws {
+        guard #available(iOS 26.0, *) else { return }
+        let said = try await PayeesTool(tools: makeTools(), collector: collector).call(arguments: .init())
+        let (cards, steps) = await collector.take()
+        #expect(cards == [.payees([amit, priya, rahul])])
+        #expect(steps == ["getPayees"])
+        #expect(said.hasPrefix("3 payees: Amit Shah (@amit)"))
+    }
+
+    @Test func noPayeesMeansNoCard() async throws {
+        guard #available(iOS 26.0, *) else { return }
+        let said = try await PayeesTool(tools: makeTools(payees: []), collector: collector).call(arguments: .init())
+        #expect(await collector.take().0.isEmpty)
+        #expect(said.contains("no payees"))
+    }
+
+    @Test func unknownPersonIsPassedOnInWords() async throws {
+        guard #available(iOS 26.0, *) else { return }
+        let tool = PaymentsTool(tools: makeTools(), collector: collector)
+        let said = try await tool.call(arguments: .init(person: "Zoya", direction: .sent, period: nil))
+        #expect(said == AssistantToolError.personNotFound("Zoya").message)
+    }
+
+    @Test func pendingRequestsOwedToMe() async throws {
+        guard #available(iOS 26.0, *) else { return }
+        _ = try await RequestsTool(tools: makeTools(), collector: collector).call(arguments: .init(which: .owedToMe))
+        #expect(await collector.take().0 == [.requests([requests[1]])])
+    }
+
+    @Test func amountsAreReadInSwift() {
+        guard #available(iOS 26.0, *) else { return }
+        #expect(FoundationTools.amount("1,250.50") == Money(paise: 125_050))
+        #expect(FoundationTools.amount("Rs 300") == Money(paise: 30_000))
+        #expect(FoundationTools.amount("2.5k") == Money(paise: 250_000))
+        #expect(FoundationTools.amount("lots") == nil)
+    }
+}
+#endif

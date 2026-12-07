@@ -6,3 +6,4 @@ extension AssistantTools {
         do { return try await getAccounts.execute() } catch { throw .unavailable }
     }
 }
+

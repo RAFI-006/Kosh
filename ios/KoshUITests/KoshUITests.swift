@@ -76,7 +76,38 @@ final class KoshUITests: XCTestCase {
 
         // Straight to the amount step, Amit already chosen.
         XCTAssertTrue(app.navigationBars["Amount"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["@amit"].exists)
+        XCTAssertTrue(app.staticTexts["A/c •••• 7890 · HDFC0001234"].exists)
+    }
+
+    @MainActor
+    func testAddPayeeThenPayThem() throws {
+        let app = launchMockApp()
+        app.tabBars.buttons["Pay"].tap()
+
+        let addRow = app.buttons["addPayeeRow"]
+        XCTAssertTrue(addRow.waitForExistence(timeout: 5))
+        addRow.tap()
+
+        let fields: [(String, String)] = [
+            ("payeeName", "Sana Khan"),
+            ("payeeAccountNumber", "112233445566"),
+            ("payeeConfirmAccountNumber", "112233445566"),
+            ("payeeIFSC", "utib0000123"),
+        ]
+        for (id, text) in fields {
+            let field = app.textFields[id]
+            XCTAssertTrue(field.waitForExistence(timeout: 5), id)
+            field.tap()
+            field.typeText(text)
+        }
+        app.buttons["Save payee"].tap()
+
+        // Back on the list, the new payee is there and can be paid.
+        let sana = app.buttons["Sana Khan"]
+        XCTAssertTrue(sana.waitForExistence(timeout: 5))
+        sana.tap()
+        XCTAssertTrue(app.navigationBars["Amount"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["A/c •••• 5566 · UTIB0000123"].exists)
     }
 
     @MainActor
@@ -164,7 +195,7 @@ final class KoshUITests: XCTestCase {
         demo.tap()
 
         XCTAssertTrue(app.navigationBars["Amount"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["@priya"].exists)
+        XCTAssertTrue(app.staticTexts["A/c •••• 6789 · ICIC0004321"].exists)
     }
 
     @MainActor

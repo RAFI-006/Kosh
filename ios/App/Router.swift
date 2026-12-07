@@ -146,8 +146,9 @@ struct RootView: View {
             // PayView has its own NavigationStack for the flow's steps.
             PayView(
                 findPerson: container.findPerson,
+                getPayees: container.getPayees,
+                addPayee: container.addPayee,
                 getAccounts: container.getAccounts,
-                getTransactions: container.getTransactions,
                 sendMoney: container.sendMoney,
                 authenticator: container.authenticator,
                 payee: router.payPreset,

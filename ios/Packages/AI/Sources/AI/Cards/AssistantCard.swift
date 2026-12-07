@@ -10,6 +10,8 @@ public enum AssistantCard: Equatable, Sendable {
     /// Ready to send after the user taps.
     case requestDraft(RequestDraft)
     case accounts([Account])
+    /// Your payees: the people you can pay.
+    case payees([Person])
     case transactions(title: String, [Transaction])
     case summary(SpendingSummary)
     /// Requests still waiting on an answer.

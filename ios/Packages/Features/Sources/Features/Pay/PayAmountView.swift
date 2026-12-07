@@ -95,7 +95,7 @@ struct PayAmountView: View {
     }
 }
 
-/// Avatar, name and handle of whoever is being paid.
+/// Avatar, name and bank account of whoever is being paid.
 struct PayeeHeader: View {
     @Environment(\.koshScreen) private var screen
     let person: Person
@@ -106,7 +106,7 @@ struct PayeeHeader: View {
             Text(person.name)
                 .font(KoshFont.headline(screen))
                 .foregroundStyle(KoshColor.textPrimary)
-            Text("@\(person.handle)")
+            Text(person.detail)
                 .font(KoshFont.subhead(screen))
                 .foregroundStyle(KoshColor.textSecondary)
         }

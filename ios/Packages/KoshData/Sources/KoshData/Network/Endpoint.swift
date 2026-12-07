@@ -27,6 +27,14 @@ extension Endpoint {
         )
     }
 
+    /// Your payees, all of them.
+    static let payees = Endpoint(method: .get, path: "/payees")
+
+    static func addPayee(_ body: NewPayeeBodyDTO) throws -> Endpoint {
+        Endpoint(method: .post, path: "/payees", body: try JSONCoding.encoder.encode(body))
+    }
+
+    /// Searches your payees by name, handle or phone.
     static func people(query: String) -> Endpoint {
         Endpoint(method: .get, path: "/people", query: [URLQueryItem(name: "query", value: query)])
     }

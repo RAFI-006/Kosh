@@ -50,7 +50,7 @@ final class QRViewModel {
             let found = try await findPerson.execute(query: code.handle)
             // Search matches names too; a code must match the handle exactly.
             guard let person = found.first(where: { $0.handle == code.handle }) else {
-                message = "No one on Kosh has the handle @\(code.handle)."
+                message = "@\(code.handle) isn't one of your payees. Add them in Pay first."
                 return nil
             }
             message = nil

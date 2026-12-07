@@ -4,7 +4,8 @@ import Core
 import Domain
 import DesignSystem
 
-/// The whole Pay flow: find person → amount → review → confirm → receipt.
+/// The whole Pay flow: pick a payee → amount → review → confirm → receipt.
+/// Only payees can be paid; new ones are added with `AddPayeeView`.
 ///
 /// One view model for every step, so going back keeps what was typed and
 /// a retry after a network failure reuses the same draft (and so the same
@@ -23,7 +24,6 @@ final class PayViewModel {
         case sending
     }
 
-    static let recentCount = 5
     static let noteLimit = 50
 
     /// Screens pushed on top of "find person". The receipt is a full-screen cover, not a step.
@@ -33,7 +33,9 @@ final class PayViewModel {
 
     var query = ""
     private(set) var results: [Person] = []
-    private(set) var recentPeople: [Person] = []
+    /// All your payees, A to Z.
+    private(set) var payees: [Person] = []
+    private(set) var payeesError: String?
     /// The query `results` belong to; `nil` before any search finishes.
     private(set) var searchedQuery: String?
     private(set) var searchError: String?
@@ -59,22 +61,25 @@ final class PayViewModel {
     var receipt: Transaction?
 
     private let findPerson: FindPersonUseCase
+    private let getPayees: GetPayeesUseCase
+    let addPayee: AddPayeeUseCase
     private let getAccounts: GetAccountsUseCase
-    private let getTransactions: GetTransactionsUseCase
     private let sendMoney: SendMoneyUseCase
-    private let authenticator: any UserAuthenticator
+    let authenticator: any UserAuthenticator
 
     init(
         findPerson: FindPersonUseCase,
+        getPayees: GetPayeesUseCase,
+        addPayee: AddPayeeUseCase,
         getAccounts: GetAccountsUseCase,
-        getTransactions: GetTransactionsUseCase,
         sendMoney: SendMoneyUseCase,
         authenticator: any UserAuthenticator,
         payee: Person? = nil
     ) {
         self.findPerson = findPerson
+        self.getPayees = getPayees
+        self.addPayee = addPayee
         self.getAccounts = getAccounts
-        self.getTransactions = getTransactions
         self.sendMoney = sendMoney
         self.authenticator = authenticator
         if let payee { select(payee) }
@@ -82,15 +87,14 @@ final class PayViewModel {
 
     // MARK: - Find person
 
-    /// Accounts (for balances) and recent people. Runs each time the flow
-    /// starts, so balances are fresh. Failures here only hide "Recent";
-    /// the amount step says if accounts are missing.
+    /// Accounts (for balances) and payees. Runs each time the flow starts,
+    /// so balances are fresh. The amount step says if accounts are missing.
     func load() async {
         let getAccounts = getAccounts
-        let getTransactions = getTransactions
+        let getPayees = getPayees
         async let accountsResult = try? await getAccounts.execute()
-        async let pageResult = try? await getTransactions.execute()
-        let (accounts, page) = await (accountsResult, pageResult)
+        async let payeesResult = try? await getPayees.execute()
+        let (accounts, payees) = await (accountsResult, payeesResult)
 
         if let accounts {
             self.accounts = accounts
@@ -98,10 +102,19 @@ final class PayViewModel {
                 fromAccountID = accounts.first?.id
             }
         }
-        if let page {
-            recentPeople = page.transactions.recentPeople(limit: Self.recentCount)
+        if let payees {
+            self.payees = payees
+            payeesError = nil
+        } else {
+            payeesError = "We couldn't load your payees. Check your connection and try again."
         }
         hasLoaded = true
+    }
+
+    /// A payee was just added: show them in the list.
+    func added(_ payee: Person) {
+        payees = (payees.filter { $0.id != payee.id } + [payee])
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
     var isQueryEmpty: Bool {

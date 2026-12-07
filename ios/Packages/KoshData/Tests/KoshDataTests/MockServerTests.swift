@@ -11,6 +11,7 @@ struct MockServerTests {
     private var people: PersonRepositoryImpl { PersonRepositoryImpl(client: client) }
     private var transfers: TransferRepositoryImpl { TransferRepositoryImpl(client: client) }
     private var requests: PaymentRequestRepositoryImpl { PaymentRequestRepositoryImpl(client: client) }
+    private var payees: PayeeRepositoryImpl { PayeeRepositoryImpl(client: client) }
 
     private let amit = Person(id: "p2", name: "Amit Shah", handle: "amit")
 
@@ -116,6 +117,47 @@ struct MockServerTests {
 
         await #expect(throws: TransferError.rejected(message: "You can't send money to yourself.")) {
             try await transfers.send(draft)
+        }
+    }
+
+    // MARK: Payees
+
+    private func sana() throws -> NewPayee {
+        try NewPayee(name: "Sana Khan", accountNumber: "112233445566", confirmAccountNumber: "112233445566", ifsc: "UTIB0000123")
+    }
+
+    @Test func seededPayeesHaveBankAccounts() async throws {
+        let list = try await payees.payees()
+        #expect(list.map(\.id) == ["p2", "p3", "p4"], "never you")
+        #expect(list[0].account == PayeeAccount(lastFour: "7890", ifsc: "HDFC0001234"))
+        #expect(list[0].handle == "amit")
+    }
+
+    @Test func addedPayeeIsListedSearchableAndPayable() async throws {
+        let added = try await payees.add(try sana())
+        #expect(added.name == "Sana Khan")
+        #expect(added.handle == nil)
+        #expect(added.account == PayeeAccount(lastFour: "5566", ifsc: "UTIB0000123"))
+
+        #expect(try await payees.payees().contains(added))
+        #expect(try await people.search(query: "sana") == [added])
+
+        let draft = try TransferDraft(fromAccountID: "a1", payee: added, amount: Money(paise: 10_000), note: nil)
+        let sent = try await transfers.send(draft)
+        #expect(sent.counterparty == added)
+    }
+
+    @Test func sameAccountTwiceIsRefused() async throws {
+        _ = try await payees.add(try sana())
+        await #expect(throws: TransferError.rejected(message: "Sana Khan is already one of your payees.")) {
+            try await payees.add(try sana())
+        }
+    }
+
+    @Test func payeeNotOnKoshCantGetRequests() async throws {
+        let added = try await payees.add(try sana())
+        await #expect(throws: TransferError.rejected(message: "Sana Khan isn't on Kosh, so they can't get requests. You can still pay them.")) {
+            try await requests.create(from: added.id, amount: Money(paise: 10_000), note: nil)
         }
     }
 

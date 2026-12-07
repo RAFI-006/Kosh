@@ -257,9 +257,34 @@ struct KoshDateTextTests {
 
 private struct FakePeople: PersonRepository {
     func search(query: String) async throws -> [Person] {
-        [amit, priya, rahul].filter { $0.name.lowercased().contains(query.lowercased()) || $0.handle.contains(query) }
+        [amit, priya, rahul].filter { $0.name.lowercased().contains(query.lowercased()) || ($0.handle?.contains(query) ?? false) }
     }
     func activity(with personID: Person.ID) async throws -> [PersonActivity] { [] }
+}
+
+/// Starts with Rahul and Amit (out of order, the use case sorts) and
+/// answers `add` with `addOutcome`.
+private actor FakePayees: PayeeRepository {
+    enum Outcome { case success, rejected(String), networkDown, failsToLoad }
+    var outcome: Outcome = .success
+    private(set) var added: [NewPayee] = []
+
+    init(_ outcome: Outcome = .success) { self.outcome = outcome }
+
+    func payees() async throws -> [Person] {
+        if case .failsToLoad = outcome { throw URLError(.notConnectedToInternet) }
+        return [rahul, amit]
+    }
+
+    func add(_ payee: NewPayee) async throws -> Person {
+        added.append(payee)
+        switch outcome {
+        case .success, .failsToLoad:
+            return Person(id: "p9", name: payee.name, account: PayeeAccount(lastFour: String(payee.accountNumber.suffix(4)), ifsc: payee.ifsc))
+        case .rejected(let message): throw TransferError.rejected(message: message)
+        case .networkDown: throw URLError(.notConnectedToInternet)
+        }
+    }
 }
 
 /// Records every draft sent and answers with `outcome`.
@@ -302,11 +327,12 @@ private let current = Account(id: "a2", name: "Current", kind: .current, lastFou
 struct PayViewModelTests {
     private let transfers = FakeTransfers()
 
-    private func makeViewModel(auth: FakeAuthenticator = FakeAuthenticator(.approved)) async -> PayViewModel {
+    private func makeViewModel(auth: FakeAuthenticator = FakeAuthenticator(.approved), payees: FakePayees = FakePayees()) async -> PayViewModel {
         let viewModel = PayViewModel(
             findPerson: FindPersonUseCase(repository: FakePeople()),
+            getPayees: GetPayeesUseCase(repository: payees),
+            addPayee: AddPayeeUseCase(repository: payees),
             getAccounts: GetAccountsUseCase(repository: FakeAccounts(.success([savings, current]))),
-            getTransactions: GetTransactionsUseCase(repository: FakeTransactions(history, pageSize: 10)),
             sendMoney: SendMoneyUseCase(repository: transfers),
             authenticator: auth
         )
@@ -322,10 +348,24 @@ struct PayViewModelTests {
         viewModel.review()
     }
 
-    @Test func loadsAccountsAndRecentPeople() async {
+    @Test func loadsAccountsAndPayeesAToZ() async {
         let viewModel = await makeViewModel()
         #expect(viewModel.fromAccountID == "a1")
-        #expect(viewModel.recentPeople == [amit, priya, rahul])
+        #expect(viewModel.payees == [amit, rahul])
+        #expect(viewModel.payeesError == nil)
+    }
+
+    @Test func saysWhenPayeesDidntLoad() async {
+        let viewModel = await makeViewModel(payees: FakePayees(.failsToLoad))
+        #expect(viewModel.payees.isEmpty)
+        #expect(viewModel.payeesError != nil)
+    }
+
+    @Test func addedPayeeJoinsTheListInOrder() async {
+        let viewModel = await makeViewModel()
+        let sana = Person(id: "p9", name: "Sana Khan", account: PayeeAccount(lastFour: "5566", ifsc: "UTIB0000123"))
+        viewModel.added(sana)
+        #expect(viewModel.payees == [amit, rahul, sana])
     }
 
     @Test func searchesAndIgnoresBlankQueries() async {
@@ -463,6 +503,90 @@ struct PayViewModelTests {
         #expect(viewModel.payee == nil)
         #expect(viewModel.amountText.isEmpty)
         #expect(viewModel.draft == nil)
+    }
+}
+
+// MARK: - Add payee
+
+@MainActor
+struct AddPayeeViewModelTests {
+    private func makeViewModel(_ payees: FakePayees = FakePayees(), auth: FakeAuthenticator = FakeAuthenticator(.approved)) -> AddPayeeViewModel {
+        AddPayeeViewModel(addPayee: AddPayeeUseCase(repository: payees), authenticator: auth)
+    }
+
+    private func fill(_ viewModel: AddPayeeViewModel) {
+        viewModel.name = "Sana Khan"
+        viewModel.accountNumber = "1122 3344 5566"
+        viewModel.confirmAccountNumber = "112233445566"
+        viewModel.ifsc = "utib0000123"
+    }
+
+    @Test func fieldsKeepOnlyWhatFits() {
+        let viewModel = makeViewModel()
+        viewModel.accountNumber = "12-34 ab 5678901234567890"
+        #expect(viewModel.accountNumber == "123456789012345678")
+        viewModel.ifsc = "hdfc 0001234xyz"
+        #expect(viewModel.ifsc == "HDFC0001234")
+    }
+
+    @Test func errorsShowOnlyAfterSave() async {
+        let payees = FakePayees()
+        let auth = FakeAuthenticator(.approved)
+        let viewModel = makeViewModel(payees, auth: auth)
+        #expect(viewModel.nameError == nil)
+
+        let added = await viewModel.save()
+
+        #expect(added == nil)
+        #expect(viewModel.nameError == PayeeError.nameInvalid.message)
+        #expect(viewModel.accountNumberError == PayeeError.accountNumberInvalid.message)
+        #expect(viewModel.ifscError == PayeeError.ifscInvalid.message)
+        #expect(await auth.reasons.isEmpty, "no Face ID for a form with errors")
+        #expect(await payees.added.isEmpty)
+    }
+
+    @Test func mismatchedAccountNumbersAreCaught() async {
+        let viewModel = makeViewModel()
+        fill(viewModel)
+        viewModel.confirmAccountNumber = "112233445567"
+        #expect(await viewModel.save() == nil)
+        #expect(viewModel.confirmError == PayeeError.accountNumbersDontMatch.message)
+    }
+
+    @Test func faceIDThenAdds() async {
+        let payees = FakePayees()
+        let auth = FakeAuthenticator(.approved)
+        let viewModel = makeViewModel(payees, auth: auth)
+        fill(viewModel)
+
+        let added = await viewModel.save()
+
+        #expect(await auth.reasons == ["Add Sana Khan as a payee"])
+        #expect(added?.account == PayeeAccount(lastFour: "5566", ifsc: "UTIB0000123"))
+        #expect(await payees.added.first?.accountNumber == "112233445566")
+        #expect(viewModel.saveError == nil)
+        #expect(!viewModel.isSaving)
+    }
+
+    @Test func cancelledFaceIDAddsNothing() async {
+        let payees = FakePayees()
+        let viewModel = makeViewModel(payees, auth: FakeAuthenticator(.cancelled))
+        fill(viewModel)
+        #expect(await viewModel.save() == nil)
+        #expect(await payees.added.isEmpty)
+        #expect(viewModel.saveError == nil)
+    }
+
+    @Test func refusalsAreShown() async {
+        let viewModel = makeViewModel(FakePayees(.rejected("Sana Khan is already one of your payees.")))
+        fill(viewModel)
+        #expect(await viewModel.save() == nil)
+        #expect(viewModel.saveError == "Sana Khan is already one of your payees.")
+
+        let offline = makeViewModel(FakePayees(.networkDown))
+        fill(offline)
+        #expect(await offline.save() == nil)
+        #expect(offline.saveError == "We couldn't add the payee. Check your connection and try again.")
     }
 }
 
@@ -709,7 +833,7 @@ struct QRViewModelTests {
     @Test(arguments: [
         ("https://evil.example/pay", "That isn't a Kosh code."),
         ("kosh://pay?handle=rafi", "That's your own code."),
-        ("kosh://pay?handle=ghost", "No one on Kosh has the handle @ghost."),
+        ("kosh://pay?handle=ghost", "@ghost isn't one of your payees."),
     ])
     func explainsCodesItCantUse(text: String, start: String) async {
         let viewModel = makeViewModel()
@@ -739,6 +863,7 @@ struct AssistantViewModelTests {
             findPerson: FindPersonUseCase(repository: people),
             getPersonActivity: GetPersonActivityUseCase(repository: people),
             getRequests: GetPaymentRequestsUseCase(repository: requests),
+            getPayees: GetPayeesUseCase(repository: FakePayees()),
             now: { now },
             calendar: calendar
         )
@@ -773,6 +898,18 @@ struct AssistantViewModelTests {
         #expect(viewModel.messages.first?.content == .user("What's my balance?"))
         #expect(lastReply(viewModel)?.cards == [.accounts([savings, current])])
         #expect(!viewModel.isThinking)
+    }
+
+    /// The payees card, then what tapping a payee sends: it asks how much
+    /// instead of making a draft.
+    @Test func payeesCardThenTappingOneAsksHowMuch() async {
+        let viewModel = makeViewModel()
+        await viewModel.ask("Show my payees")
+        #expect(lastReply(viewModel)?.cards == [.payees([amit, rahul])])
+
+        await viewModel.ask("Pay \(amit.name)")
+        #expect(lastReply(viewModel)?.text == AssistantToolError.missingAmount(amit).message)
+        #expect(lastReply(viewModel)?.cards.isEmpty == true)
     }
 
     @Test func blankInputSendsNothing() async {
@@ -891,6 +1028,7 @@ struct InsightsViewModelTests {
             findPerson: FindPersonUseCase(repository: people),
             getPersonActivity: GetPersonActivityUseCase(repository: people),
             getRequests: GetPaymentRequestsUseCase(repository: FakeRequests([])),
+            getPayees: GetPayeesUseCase(repository: FakePayees()),
             now: { now },
             calendar: calendar
         )

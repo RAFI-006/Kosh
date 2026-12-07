@@ -193,3 +193,64 @@ struct PayCodeTests {
         #expect(PayCode(scanned: text) == nil)
     }
 }
+
+// MARK: - Payees
+
+struct NewPayeeTests {
+    @Test func cleansValidDetails() throws {
+        let payee = try NewPayee(name: "  Sana   Khan ", accountNumber: "1234 5678 9012", confirmAccountNumber: "123456789012", ifsc: " hdfc0001234 ")
+        #expect(payee.name == "Sana Khan")
+        #expect(payee.accountNumber == "123456789012")
+        #expect(payee.ifsc == "HDFC0001234")
+    }
+
+    @Test(arguments: [
+        ("A", "123456789", "123456789", "HDFC0001234", PayeeError.nameInvalid),
+        ("Sana 123", "123456789", "123456789", "HDFC0001234", .nameInvalid),
+        ("Sana", "12345678", "12345678", "HDFC0001234", .accountNumberInvalid),
+        ("Sana", "1234567890123456789", "1234567890123456789", "HDFC0001234", .accountNumberInvalid),
+        ("Sana", "12345678a", "12345678a", "HDFC0001234", .accountNumberInvalid),
+        ("Sana", "123456789", "123456780", "HDFC0001234", .accountNumbersDontMatch),
+        ("Sana", "123456789", "123456789", "HDFC1001234", .ifscInvalid),
+        ("Sana", "123456789", "123456789", "HDF00001234", .ifscInvalid),
+        ("Sana", "123456789", "123456789", "HDFC000123", .ifscInvalid),
+    ])
+    func rejectsBadDetails(name: String, number: String, confirm: String, ifsc: String, expected: PayeeError) {
+        #expect(throws: expected) {
+            try NewPayee(name: name, accountNumber: number, confirmAccountNumber: confirm, ifsc: ifsc)
+        }
+    }
+
+    @Test func personDetailPrefersTheBankAccount() {
+        let both = Person(id: "p", name: "A", handle: "a", account: PayeeAccount(lastFour: "1234", ifsc: "SBIN0000001"))
+        #expect(both.detail == "A/c •••• 1234 · SBIN0000001")
+        #expect(Person(id: "p", name: "A", handle: "a").detail == "@a")
+    }
+}
+
+private actor FakePayees: PayeeRepository {
+    var list: [Person]
+    init(_ list: [Person]) { self.list = list }
+    func payees() async throws -> [Person] { list }
+    func add(_ payee: NewPayee) async throws -> Person {
+        let person = Person(id: "new", name: payee.name)
+        list.append(person)
+        return person
+    }
+}
+
+struct PayeeUseCaseTests {
+    @Test func payeesAreSortedByName() async throws {
+        let repository = FakePayees([Person(id: "2", name: "rahul"), Person(id: "1", name: "Amit"), Person(id: "3", name: "Priya")])
+        let names = try await GetPayeesUseCase(repository: repository).execute().map(\.name)
+        #expect(names == ["Amit", "Priya", "rahul"])
+    }
+
+    @Test func addPassesThePayeeOn() async throws {
+        let repository = FakePayees([])
+        let payee = try NewPayee(name: "Sana", accountNumber: "123456789", confirmAccountNumber: "123456789", ifsc: "HDFC0001234")
+        let added = try await AddPayeeUseCase(repository: repository).execute(payee)
+        #expect(added.name == "Sana")
+        #expect(try await repository.payees().count == 1)
+    }
+}

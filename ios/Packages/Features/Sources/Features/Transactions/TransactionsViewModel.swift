@@ -67,7 +67,7 @@ final class TransactionsViewModel {
             }
             guard !query.isEmpty else { return true }
             return transaction.counterparty.name.lowercased().contains(query)
-                || transaction.counterparty.handle.lowercased().contains(query.trimmingPrefix("@"))
+                || (transaction.counterparty.handle?.lowercased().contains(query.trimmingPrefix("@")) ?? false)
                 || (transaction.note?.lowercased().contains(query) ?? false)
         }
 

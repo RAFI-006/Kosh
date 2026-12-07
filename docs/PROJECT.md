@@ -127,7 +127,8 @@ The backend owns the money. The app keeps a read-only copy for speed and offline
 | --- | --- |
 | `GET /me`, `GET /accounts` | Profile and balances |
 | `GET /transactions?cursor=` | Paged history |
-| `GET /people?query=` | Find a payee |
+| `GET /payees`, `POST /payees` | Your payees; add one (name, account number, IFSC; Face ID in the app first) |
+| `GET /people?query=` | Search your payees |
 | `GET /people/{id}/activity` | Person view |
 | `POST /transfers` | Send money (`Idempotency-Key` + device signature required) |
 | `POST /requests`, `POST /requests/{id}/pay`, `POST /requests/{id}/decline` | Requests |
@@ -138,6 +139,7 @@ The backend owns the money. The app keeps a read-only copy for speed and offline
 - **Idempotency:** the same key never pays twice.
 - **Device signing:** amount, payee, nonce and timestamp signed with the Secure Enclave key and verified in Lambda.
 - **Limits:** daily limit, lower cap for payees added in the last 24 hours.
+- **Payees only:** money goes only to your payees. The same account and IFSC can't be added twice; requests only go to payees who are on Kosh.
 
 ---
 

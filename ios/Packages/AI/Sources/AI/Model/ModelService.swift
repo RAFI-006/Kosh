@@ -1,7 +1,8 @@
 import Foundation
 
-/// The language model behind the assistant. Swappable: `MockModelService`
-/// now, Apple's on-device Foundation Models later. Either way it only reads
+/// The language model behind the assistant. Swappable: `FoundationModelService`
+/// (Apple's on-device model) where the phone has it, `MockModelService`
+/// otherwise and in tests. Either way it only reads
 /// data through `AssistantTools` and can only *prepare* payments.
 public protocol ModelService: Sendable {
     /// Shown under answers, e.g. "Demo model · on device".

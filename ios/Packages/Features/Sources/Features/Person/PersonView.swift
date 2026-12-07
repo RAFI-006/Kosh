@@ -83,7 +83,7 @@ public struct PersonView: View {
     private var header: some View {
         VStack(spacing: KoshSpacing.xs) {
             InitialsAvatar(name: viewModel.person.name, size: screen.square(64))
-            Text("@\(viewModel.person.handle)")
+            Text(viewModel.person.detail)
                 .font(KoshFont.subhead(screen))
                 .foregroundStyle(KoshColor.textSecondary)
             if !viewModel.isFirstLoad, !hideBalances, viewModel.netPaise != 0 {

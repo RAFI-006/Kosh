@@ -106,7 +106,7 @@ struct PayRequestSheet: View {
                     .foregroundStyle(KoshColor.textPrimary)
 
                 VStack(spacing: 0) {
-                    DetailRow("To", text: "\(request.counterparty.name) (@\(request.counterparty.handle))")
+                    DetailRow("To", text: "\(request.counterparty.name) (\(request.counterparty.detail))")
                     if let account = viewModel.fromAccount {
                         Divider().overlay(KoshColor.divider)
                         DetailRow("From", text: "\(account.name) •••• \(account.lastFour)")

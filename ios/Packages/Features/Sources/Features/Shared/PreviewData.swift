@@ -5,9 +5,9 @@ import Domain
 /// Small in-memory repositories so feature screens render in Xcode previews.
 /// The full fake backend (`MockServer`) lives in KoshData, which Features doesn't import.
 enum PreviewData {
-    static let amit = Person(id: "p2", name: "Amit Shah", handle: "amit")
-    static let priya = Person(id: "p3", name: "Priya Nair", handle: "priya")
-    static let rahul = Person(id: "p4", name: "Rahul Verma", handle: "rahul")
+    static let amit = Person(id: "p2", name: "Amit Shah", handle: "amit", account: PayeeAccount(lastFour: "7890", ifsc: "HDFC0001234"))
+    static let priya = Person(id: "p3", name: "Priya Nair", handle: "priya", account: PayeeAccount(lastFour: "6789", ifsc: "ICIC0004321"))
+    static let rahul = Person(id: "p4", name: "Rahul Verma", handle: "rahul", account: PayeeAccount(lastFour: "8901", ifsc: "SBIN0007788"))
 
     static let accounts = AccountsStub(value: [
         Account(id: "a1", name: "Savings", kind: .savings, lastFour: "4821", balance: Money(paise: 12_550_000)),
@@ -32,14 +32,22 @@ enum PreviewData {
     })
 
     static let people = PeopleStub(all: [amit, priya, rahul])
+    static let payees = PayeesStub()
     static let transfers = TransfersStub()
 
     struct PeopleStub: PersonRepository {
         let all: [Person]
         func search(query: String) async throws -> [Person] {
-            all.filter { $0.name.lowercased().contains(query.lowercased()) || $0.handle.contains(query.lowercased()) }
+            all.filter { $0.name.lowercased().contains(query.lowercased()) || ($0.handle?.contains(query.lowercased()) ?? false) }
         }
         func activity(with personID: Person.ID) async throws -> [PersonActivity] { [] }
+    }
+
+    struct PayeesStub: PayeeRepository {
+        func payees() async throws -> [Person] { [amit, priya, rahul] }
+        func add(_ payee: NewPayee) async throws -> Person {
+            Person(id: UUID().uuidString, name: payee.name, account: PayeeAccount(lastFour: String(payee.accountNumber.suffix(4)), ifsc: payee.ifsc))
+        }
     }
 
     struct TransfersStub: TransferRepository {

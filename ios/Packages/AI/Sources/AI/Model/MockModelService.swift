@@ -14,6 +14,7 @@ import DesignSystem
 /// - "Who still owes me?", "What do I owe?"
 /// - "Where did my money go last month?", "What's my balance?"
 /// - "Show transactions with Amit", "Open requests"
+/// - "Show my payees", "Who can I pay?"
 public struct MockModelService: ModelService {
     public init() {}
 
@@ -37,6 +38,9 @@ public struct MockModelService: ModelService {
                 return try await history(with: person, tools: tools)
             }
             let lower = text.lowercased()
+            if lower.contains("payee") || lower.contains("who can i pay") || lower.contains("who can i send") {
+                return try await payees(tools: tools)
+            }
             if lower.contains("owe me") || lower.contains("owes me") {
                 return try await pending(.outgoing, tools: tools)
             }
@@ -151,12 +155,26 @@ public struct MockModelService: ModelService {
         )
     }
 
+    private func payees(tools: AssistantTools) async throws(AssistantToolError) -> AssistantReply {
+        let payees = try await tools.payees()
+        guard !payees.isEmpty else {
+            return AssistantReply(text: "You haven't added any payees yet. Add one from the Pay tab.", steps: ["getPayees"])
+        }
+        let count = payees.count == 1 ? "1 payee" : "\(payees.count) payees"
+        return AssistantReply(
+            text: "You have \(count). Tap one to pay them.",
+            cards: [.payees(payees)],
+            steps: ["getPayees"]
+        )
+    }
+
     static let help = AssistantReply(text: """
         I can help with payments and your history. Try:
         • "Send Amit 500 for dinner"
         • "Request 1,200 from Rahul for movie tickets"
         • "How much did I pay Priya this month?"
         • "Who still owes me?"
+        • "Show my payees"
         • "Where did my money go last month?"
         """)
 

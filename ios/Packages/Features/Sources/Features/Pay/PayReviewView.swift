@@ -34,7 +34,8 @@ struct PayReviewView: View {
 
     private func details(_ draft: TransferDraft) -> some View {
         VStack(spacing: 0) {
-            DetailRow("To", text: "\(draft.payee.name) (@\(draft.payee.handle))")
+            DetailRow("To", text: draft.payee.name)
+            DetailRow("Account", text: draft.payee.detail)
             Divider().overlay(KoshColor.divider)
             if let account = viewModel.fromAccount {
                 DetailRow("From", text: "\(account.name) •••• \(account.lastFour)")

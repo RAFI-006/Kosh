@@ -26,6 +26,8 @@ struct AssistantCardView: View {
             RequestsListCard(requests: requests)
         case .openScreen(let screen):
             SecondaryButton("Open \(screen.title)") { onOpenScreen(screen) }
+        case .payees(let payees):
+            PayeesListCard(payees: payees, viewModel: viewModel)
         }
     }
 }
@@ -67,7 +69,8 @@ private struct TransferDraftCard: View {
         VStack(alignment: .leading, spacing: KoshSpacing.s) {
             CardPanel {
                 PanelTitle(text: "Payment to review")
-                DetailRow("To", text: "\(draft.payee.name) (@\(draft.payee.handle))")
+                DetailRow("To", text: draft.payee.name)
+                DetailRow("Account", text: draft.payee.detail)
                 DetailRow("From", text: "\(from.name) •••• \(from.lastFour)")
                 DetailRow("Amount") { AmountText(paise: draft.amount.paise, size: screen.font(17), weight: .bold) }
                 if let note = draft.note {
@@ -113,7 +116,7 @@ private struct RequestDraftCard: View {
         VStack(alignment: .leading, spacing: KoshSpacing.s) {
             CardPanel {
                 PanelTitle(text: "Request to review")
-                DetailRow("From", text: "\(draft.person.name) (@\(draft.person.handle))")
+                DetailRow("From", text: "\(draft.person.name) (\(draft.person.detail))")
                 DetailRow("Amount") { AmountText(paise: draft.amount.paise, size: screen.font(17), weight: .bold) }
                 if let note = draft.note {
                     DetailRow("Note", text: note)
@@ -201,6 +204,48 @@ private struct SummaryCard: View {
                 }
                 .padding(.vertical, KoshSpacing.xxs)
                 .accessibilityElement(children: .combine)
+            }
+        }
+    }
+}
+
+/// Your payees. Tapping one asks the assistant to pay them, which asks
+/// how much: a payment still goes through a draft and Face ID.
+private struct PayeesListCard: View {
+    @Environment(\.koshScreen) private var screen
+    let payees: [Person]
+    let viewModel: AssistantViewModel
+
+    var body: some View {
+        CardPanel {
+            PanelTitle(text: "Your payees")
+            ForEach(payees) { person in
+                Button {
+                    Task { await viewModel.ask("Pay \(person.name)") }
+                } label: {
+                    HStack(spacing: KoshSpacing.s) {
+                        InitialsAvatar(name: person.name, size: screen.square(40))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(person.name)
+                                .font(KoshFont.body(screen).weight(.medium))
+                                .foregroundStyle(KoshColor.textPrimary)
+                            Text(person.detail)
+                                .font(KoshFont.subhead(screen))
+                                .foregroundStyle(KoshColor.textSecondary)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(KoshColor.textSecondary)
+                    }
+                    .padding(.vertical, KoshSpacing.xxs)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(person.name), \(person.detail)")
+                .accessibilityHint("Pay \(person.firstName)")
+                .accessibilityAddTraits(.isButton)
             }
         }
     }
