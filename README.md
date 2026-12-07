@@ -11,30 +11,16 @@ You add payees (name, account number, IFSC), send money to them, request money, 
 
 ## Contents
 
-1. [Docs](#docs)
-2. [Architecture: Clean Architecture + MVVM](#architecture-clean-architecture--mvvm)
-3. [Folder structure](#folder-structure)
-4. [Intelligence: the on-device model](#intelligence-the-on-device-model)
-5. [Agentic UI](#agentic-ui)
-6. [Security](#security)
-7. [Running the app](#running-the-app)
-8. [Testing](#testing)
-9. [Roadmap: what's left](#roadmap-whats-left)
+1. [Architecture: Clean Architecture + MVVM](#architecture-clean-architecture--mvvm)
+2. [Folder structure](#folder-structure)
+3. [Intelligence: the on-device model](#intelligence-the-on-device-model)
+4. [Agentic UI](#agentic-ui)
+5. [Security](#security)
+6. [Running the app](#running-the-app)
+7. [Testing](#testing)
+8. [Roadmap: what's left](#roadmap-whats-left)
 
 ---
-
-## Docs
-
-| Doc | What's in it |
-| --- | --- |
-| [docs/PROJECT.md](docs/PROJECT.md) | What we're building, backend design, milestones |
-| [docs/DESIGN.md](docs/DESIGN.md) | How it should look |
-| [docs/SWIFTUI_FOR_FLUTTER.md](docs/SWIFTUI_FOR_FLUTTER.md) | Swift & SwiftUI explained for Flutter developers |
-| [docs/SWIFTUI_INTERNALS.md](docs/SWIFTUI_INTERNALS.md) | How SwiftUI works inside (trees, state, rendering) |
-| [docs/SWIFT_CONCURRENCY.md](docs/SWIFT_CONCURRENCY.md) | Swift concurrency and data races vs Dart isolates |
-
----
-
 ## Architecture: Clean Architecture + MVVM
 
 The app is split into **local Swift packages**. Each package is a layer, and the compiler enforces the rule that **dependencies point inward**: `Domain` knows nothing about networking, SwiftUI, or AI.
