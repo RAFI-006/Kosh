@@ -117,7 +117,7 @@ Kosh/
       │  ├─ Auth/                     AppSession (signed out / locked / unlocked),
       │  │                            Session, SessionStore, TokenRefresher 🧱
       │  └─ Security/                 KeychainStore, BiometricAuthenticator,
-      │                               CertificatePinner 🧱, DeviceKeySigner 🧱,
+      │                               CertificatePinner ✅, DeviceKeySigner 🧱,
       │                               SecurityMonitor 🧱
       ├─ AI/
       │  ├─ Model/                    ModelService, FoundationModelService (Apple
@@ -245,7 +245,7 @@ Each reply also carries **steps** (the tools used, in order), shown under the an
 | Balance privacy | "Hide balances" setting | ✅ |
 | Login | OAuth 2.0 **PKCE** with Amazon Cognito | 🗓️ (mock sign-in today) |
 | Token refresh | `TokenRefresher` actor | 🧱 |
-| Network | **Certificate / public-key pinning** | 🧱 `CertificatePinner` |
+| Network | **Certificate / public-key pinning** | ✅ `CertificatePinner` |
 | Device binding | **PKI: Secure Enclave key** signs every transfer | 🧱 `DeviceKeySigner` |
 | Screenshots | Hide sensitive screens from screenshots and screen recording | 🗓️ |
 | Runtime checks | **Debug / debugger detection**, jailbreak, hooking | 🧱 `SecurityMonitor` |
@@ -269,20 +269,17 @@ PKCE (Proof Key for Code Exchange) protects the login redirect on a public clien
 
 An attacker who steals the code can't use it without the verifier. Tokens go to the Keychain; `TokenRefresher` (an `actor`, so parallel requests share **one** refresh) renews them.
 
-### 🧱 Certificate pinning (public-key pinning)
+### ✅ Certificate pinning (public-key pinning)
 
-TLS alone trusts any certificate signed by any CA on the phone, including a CA a user or attacker installed to read traffic (Charles, mitmproxy). Pinning makes the app trust **only our server's key**.
+TLS alone trusts any certificate signed by any CA on the phone, including a CA a user or attacker installed to read traffic (Charles, mitmproxy). Pinning makes the app trust **only the keys we list**.
 
-Plan for `CertificatePinner`:
+How `CertificatePinner` works:
 
-- A `URLSessionDelegate` that handles `urlSession(_:didReceive:completionHandler:)` for server trust.
-- Run normal system validation first (`SecTrustEvaluateWithError`), then compare the **SHA-256 hash of the server's public key (SPKI)** with the pinned hashes.
-- Pin the **public key, not the whole certificate**, so renewing the certificate with the same key doesn't break the app.
-- Ship **at least two pins** (current key + a backup key) so a key rotation never locks users out.
-- On mismatch: cancel the request and report it to `SecurityMonitor`.
-- Off in `-mockMode` (no network) and switchable for debug builds.
-
-`APIClient` will take the pinner's `URLSession` when the app runs against AWS.
+- It's the `URLSessionDelegate` of the session `APIClient` uses against AWS. It answers the server-trust challenge.
+- It runs normal system validation first (`SecTrustEvaluateWithError`), then requires a certificate in the verified chain whose **SHA-256 SPKI hash** is in the pin set. Otherwise it cancels the request and reports the host. For now that's a log line; `SecurityMonitor` will collect these in M4.
+- It pins **public keys, not certificates**, so a renewed certificate with the same key still passes. The hashes match `openssl x509 -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64`.
+- **What's pinned:** AWS owns and renews the certificates for `*.execute-api…amazonaws.com` and Cognito, and a renewal can bring a new server key. So we pin **Amazon Root CA 1–4 + Starfield Services G2** (five pins, so a CA change on AWS's side doesn't lock users out). A proxy's CA isn't on the list, so the attack is still blocked. With a custom domain and our own certificate, we'd pin our key plus a backup key instead.
+- Off in mock mode (no network). Debug builds launched with `-noPinning` skip it so Proxyman can read traffic. Release builds always pin.
 
 ### 🧱 Device binding with PKI (Secure Enclave signing)
 
@@ -341,6 +338,7 @@ With no API host configured, the app runs in **demo mode** against the in-memory
 | `-mockMode` | Use `MockServer` even when an API host is set |
 | `-uiTesting` | No mock delay, Face ID auto-approves, mock model, in-memory session |
 | `-signedOut` | With `-uiTesting`: start on the sign-in screen |
+| `-noPinning` | Debug builds only: turn off certificate pinning, to inspect traffic with a proxy |
 
 **Face ID in the Simulator:** Features → Face ID → Enrolled, then "Matching Face" when the prompt shows.
 

@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 import Domain
 import KoshData
 import Core
@@ -140,13 +141,26 @@ final class AppContainer {
     }
 
     /// Mock mode, or no API host configured: in-memory `MockServer` with a
-    /// short delay so loading states are visible. Otherwise the AWS API.
+    /// short delay so loading states are visible. Otherwise the AWS API,
+    /// over a session that checks the server's key against Amazon's pins.
     /// Access tokens are wired in M3 (Cognito login).
     private static func makeClient(for config: AppConfig) -> APIClient {
         guard !config.isMockMode, let baseURL = config.apiBaseURL else {
             return .mock(server: MockServer(latency: config.mockLatency))
         }
-        return APIClient(baseURL: baseURL)
+        return APIClient(baseURL: baseURL, transport: URLSessionTransport(session: makeSession(for: config)))
+    }
+
+    /// The `URLSession` for every call to AWS (API Gateway now, Cognito next).
+    /// Pinned unless a debug build was launched with `-noPinning`.
+    private static func makeSession(for config: AppConfig) -> URLSession {
+        guard config.pinsCertificates else { return URLSession(configuration: .ephemeral) }
+        let pinner = CertificatePinner(pins: CertificatePinner.awsPins) { host in
+            // SecurityMonitor will collect these in M4; for now, a log line.
+            Logger(subsystem: "dev.kosh", category: "security")
+                .fault("Certificate pin check failed for \(host, privacy: .public)")
+        }
+        return pinner.makeSession()
     }
 }
 
@@ -159,6 +173,9 @@ struct AppConfig: Sendable, Equatable {
     let isUITesting: Bool
     /// `-signedOut` with `-uiTesting`: start on the sign-in screen.
     let startsSignedOut: Bool
+    /// Off only in debug builds launched with `-noPinning`, so a proxy like
+    /// Proxyman can read the traffic. Release builds always pin.
+    let pinsCertificates: Bool
     /// Delay per mock response. Zero under `-uiTesting` so UI tests run fast.
     let mockLatency: Duration
     let apiBaseURL: URL?
@@ -174,6 +191,11 @@ struct AppConfig: Sendable, Equatable {
         isMockMode = arguments.contains("-mockMode") || host.isEmpty
         isUITesting = arguments.contains("-uiTesting")
         startsSignedOut = arguments.contains("-signedOut")
+        #if DEBUG
+        pinsCertificates = !arguments.contains("-noPinning")
+        #else
+        pinsCertificates = true
+        #endif
         mockLatency = isUITesting ? .zero : .milliseconds(300)
         apiBaseURL = host.isEmpty ? nil : URL(string: "https://\(host)")
         cognitoRegion = value("KoshCognitoRegion")
