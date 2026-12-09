@@ -13,7 +13,7 @@ import { Construct } from 'constructs';
 // Kosh backend. Built up one piece at a time:
 //   1. DynamoDB table   (data)
 //   2. Cognito          (who the users are, sign-in)
-//   3. Lambdas + HTTP API   (next)
+//   3. Lambdas + HTTP API
 export class KoshStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -76,16 +76,19 @@ export class KoshStack extends cdk.Stack {
     });
 
     // The code that answers API calls: one Lambda per area, built from
-    // functions/<name>/index.ts. For now only what sign-in and the dashboard
-    // need; payees, people, transfers and requests come later.
+    // functions/<name>/index.ts.
     const profileFn = this.lambda('Profile', 'profile', table);
     const accountsFn = this.lambda('Accounts', 'accounts', table);
     const transactionsFn = this.lambda('Transactions', 'transactions', table);
+    const peopleFn = this.lambda('People', 'people', table);
+    const payeesFn = this.lambda('Payees', 'payees', table);
+    const transfersFn = this.lambda('Transfers', 'transfers', table);
+    const requestsFn = this.lambda('Requests', 'requests', table);
 
-    // Each Lambda may touch only what it needs. These three only read.
-    table.grantReadData(profileFn);
-    table.grantReadData(accountsFn);
-    table.grantReadData(transactionsFn);
+    // Each Lambda may touch only what it needs. These only read...
+    for (const fn of [profileFn, accountsFn, transactionsFn, peopleFn]) table.grantReadData(fn);
+    // ...and these write: new payees, money moving, requests changing status.
+    for (const fn of [payeesFn, transfersFn, requestsFn]) table.grantReadWriteData(fn);
 
     // The front door. API Gateway checks the token on every call before any
     // Lambda runs: it must be signed by this user pool, issued to the iOS app
@@ -102,13 +105,23 @@ export class KoshStack extends cdk.Stack {
       [apigw.HttpMethod.GET, '/me', profileFn],
       [apigw.HttpMethod.GET, '/accounts', accountsFn],
       [apigw.HttpMethod.GET, '/transactions', transactionsFn],
+      [apigw.HttpMethod.GET, '/payees', payeesFn],
+      [apigw.HttpMethod.POST, '/payees', payeesFn],
+      [apigw.HttpMethod.GET, '/people', peopleFn],
+      [apigw.HttpMethod.GET, '/people/{id}/activity', peopleFn],
+      [apigw.HttpMethod.POST, '/transfers', transfersFn],
+      [apigw.HttpMethod.GET, '/requests', requestsFn],
+      [apigw.HttpMethod.POST, '/requests', requestsFn],
+      [apigw.HttpMethod.POST, '/requests/{id}/pay', requestsFn],
+      [apigw.HttpMethod.POST, '/requests/{id}/decline', requestsFn],
     ];
+    // One integration per Lambda, shared by its routes.
+    const integrations = new Map<NodejsFunction, HttpLambdaIntegration>();
     for (const [method, routePath, fn] of routes) {
-      api.addRoutes({
-        methods: [method],
-        path: routePath,
-        integration: new HttpLambdaIntegration(`${fn.node.id}Integration`, fn),
-      });
+      if (!integrations.has(fn)) {
+        integrations.set(fn, new HttpLambdaIntegration(`${fn.node.id}Integration`, fn));
+      }
+      api.addRoutes({ methods: [method], path: routePath, integration: integrations.get(fn)! });
     }
 
     // Printed after `cdk deploy`. The seed script needs the table and pool;

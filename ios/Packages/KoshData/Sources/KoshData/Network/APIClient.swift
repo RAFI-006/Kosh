@@ -35,6 +35,14 @@ public enum APIError: Error, Equatable, Sendable {
     case decoding(String)
 }
 
+extension APIError {
+    /// 401: no token, or one API Gateway turned down.
+    var isUnauthorized: Bool {
+        if case .server(status: 401, _, _) = self { return true }
+        return false
+    }
+}
+
 /// `{ "code": "...", "message": "..." }`, sent with every non-2xx status.
 struct APIErrorBodyDTO: Codable {
     let code: String
@@ -45,21 +53,27 @@ struct APIErrorBodyDTO: Codable {
 /// it holds only constants.
 public final class APIClient: Sendable {
     /// Returns the current access token, or `nil` before sign-in.
-    /// Wired to Cognito and the token-refresh actor in M3.
     public typealias AccessTokenProvider = @Sendable () async throws -> String?
 
     private let baseURL: URL
     private let transport: any HTTPTransport
     private let accessToken: AccessTokenProvider
+    private let refreshAccessToken: AccessTokenProvider?
 
+    /// - Parameters:
+    ///   - accessToken: Sent as `Authorization: Bearer …` on every call.
+    ///   - refreshAccessToken: Called once after a 401 for a new token; the
+    ///     call is then retried with it. `nil`: a 401 is final.
     public init(
         baseURL: URL,
         transport: any HTTPTransport = URLSessionTransport(),
-        accessToken: @escaping AccessTokenProvider = { nil }
+        accessToken: @escaping AccessTokenProvider = { nil },
+        refreshAccessToken: AccessTokenProvider? = nil
     ) {
         self.baseURL = baseURL
         self.transport = transport
         self.accessToken = accessToken
+        self.refreshAccessToken = refreshAccessToken
     }
 
     /// A client backed by an in-memory `MockServer`: no network, no AWS.
@@ -67,9 +81,26 @@ public final class APIClient: Sendable {
         APIClient(baseURL: MockServer.baseURL, transport: server)
     }
 
+    /// `GET /me` with a token that isn't stored yet: sign-in calls this to
+    /// learn whose tokens it just got.
+    public func profile(accessToken token: String) async throws -> ProfileDTO {
+        try await send(.me, token: token)
+    }
+
     func send<Response: Decodable>(_ endpoint: Endpoint, as _: Response.Type = Response.self) async throws -> Response {
+        do {
+            return try await send(endpoint, token: try await accessToken())
+        } catch let error as APIError where error.isUnauthorized {
+            // The token was turned down (expired early, or revoked): get a
+            // new one and try once more. A second 401 is final.
+            guard let refreshAccessToken, let fresh = try await refreshAccessToken() else { throw error }
+            return try await send(endpoint, token: fresh)
+        }
+    }
+
+    private func send<Response: Decodable>(_ endpoint: Endpoint, token: String?) async throws -> Response {
         var request = try endpoint.urlRequest(baseURL: baseURL)
-        if let token = try await accessToken() {
+        if let token {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
 

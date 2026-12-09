@@ -164,8 +164,22 @@ final class KoshUITests: XCTestCase {
     func testSignInThenSignOut() throws {
         let app = launchMockApp(["-signedOut"])
 
-        let signIn = app.buttons["Sign in as Rafi (demo)"]
+        let signIn = app.buttons["Sign in"]
         XCTAssertTrue(signIn.waitForExistence(timeout: 5))
+
+        // Wrong password first: stays on the screen and says so.
+        let username = app.textFields["username"]
+        let password = app.secureTextFields["password"]
+        username.tap()
+        username.typeText("rafi")
+        password.tap()
+        password.typeText("wrong123")
+        signIn.tap()
+        XCTAssertTrue(app.staticTexts["Incorrect username or password."].waitForExistence(timeout: 5))
+
+        // The password was cleared; type the right one.
+        password.tap()
+        password.typeText("Kosh1234")
         signIn.tap()
         XCTAssertTrue(app.navigationBars.staticTexts.matching(NSPredicate(format: "label ENDSWITH ', Rafi'")).firstMatch.waitForExistence(timeout: 5))
 

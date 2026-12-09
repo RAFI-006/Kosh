@@ -24,8 +24,50 @@ private final class RecordingTransport: HTTPTransport, @unchecked Sendable {
     }
 }
 
+/// 401 for one token, 200 for any other.
+private final class RejectsTokenTransport: HTTPTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _tokens: [String?] = []
+    let rejected: String
+
+    init(rejecting token: String) { rejected = token }
+
+    var tokensSeen: [String?] { lock.withLock { _tokens } }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let header = request.value(forHTTPHeaderField: "Authorization")
+        lock.withLock { _tokens.append(header) }
+        let status = header == "Bearer \(rejected)" ? 401 : 200
+        let body = status == 401 ? #"{"message":"Unauthorized"}"# : "[]"
+        return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+    }
+}
+
 struct APIClientTests {
     private let baseURL = URL(string: "https://api.example.com/prod")!
+
+    @Test func retriesOnceWithAFreshTokenAfter401() async throws {
+        let transport = RejectsTokenTransport(rejecting: "stale")
+        let client = APIClient(baseURL: baseURL, transport: transport,
+                               accessToken: { "stale" }, refreshAccessToken: { "fresh" })
+
+        let accounts = try await client.send(.accounts, as: [AccountDTO].self)
+
+        #expect(accounts.isEmpty)
+        #expect(transport.tokensSeen == ["Bearer stale", "Bearer fresh"])
+    }
+
+    @Test func secondUnauthorizedIsFinal() async {
+        let transport = RejectsTokenTransport(rejecting: "stale")
+        let client = APIClient(baseURL: baseURL, transport: transport,
+                               accessToken: { "stale" }, refreshAccessToken: { "stale" })
+
+        let error = await #expect(throws: APIError.self) {
+            try await client.send(.accounts, as: [AccountDTO].self)
+        }
+        #expect(error?.isUnauthorized == true)
+        #expect(transport.tokensSeen.count == 2)
+    }
 
     @Test func buildsURLAndAddsBearerToken() async throws {
         let transport = RecordingTransport(body: #"{ "items": [], "nextCursor": null }"#)

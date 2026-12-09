@@ -17,6 +17,9 @@ struct Endpoint: Sendable, Equatable {
 }
 
 extension Endpoint {
+    /// Who the token belongs to.
+    static let me = Endpoint(method: .get, path: "/me")
+
     static let accounts = Endpoint(method: .get, path: "/accounts")
 
     static func transactions(cursor: String?) -> Endpoint {

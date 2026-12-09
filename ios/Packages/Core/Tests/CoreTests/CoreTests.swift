@@ -15,7 +15,9 @@ private actor ScriptedAuthenticator: UserAuthenticator {
 
 private struct FailingSignIn: SignInService {
     struct Failure: Error {}
-    func signIn() async throws -> Session { throw Failure() }
+    func signIn(username: String, password: String) async throws -> Session { throw Failure() }
+    func refresh(_ session: Session) async throws -> Session { throw Failure() }
+    func signOut(_ session: Session) async {}
 }
 
 /// A clock the test moves by hand.
@@ -61,16 +63,34 @@ struct AppSessionTests {
         let store = InMemorySessionStore()
         let session = AppSession(store: store, signInService: MockSignInService(delay: .zero),
                                  authenticator: ScriptedAuthenticator(.approved), defaults: defaults)
-        await session.signIn()
+        let worked = await session.signIn(username: " Rafi ", password: "Kosh1234")
+        #expect(worked)
         #expect(session.phase == .unlocked)
         #expect(store.load() == MockSignInService.rafi)
     }
 
+    @Test func wrongPasswordSaysSoAndStaysSignedOut() async {
+        let store = InMemorySessionStore()
+        let session = AppSession(store: store, signInService: MockSignInService(delay: .zero),
+                                 authenticator: ScriptedAuthenticator(.approved), defaults: defaults)
+        let worked = await session.signIn(username: "rafi", password: "kosh1234")
+        #expect(!worked)
+        #expect(session.phase == .signedOut)
+        #expect(session.message == "Incorrect username or password.")
+        #expect(store.load() == nil)
+    }
+
+    @Test func emptyFieldsDontCallTheService() async {
+        let session = makeSession(signIn: FailingSignIn())
+        await session.signIn(username: "  ", password: "Kosh1234")
+        #expect(session.message == "Enter your username and password.")
+    }
+
     @Test func failedSignInExplains() async {
         let session = makeSession(signIn: FailingSignIn())
-        await session.signIn()
+        await session.signIn(username: "rafi", password: "Kosh1234")
         #expect(session.phase == .signedOut)
-        #expect(session.message != nil)
+        #expect(session.message == "We couldn't sign you in. Check your connection and try again.")
     }
 
     @Test func unlockNeedsFaceID() async {

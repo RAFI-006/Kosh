@@ -10,8 +10,9 @@ import Features
 /// Builds and holds the app's long-lived objects (API client, repositories,
 /// use cases, security services). Views get it from the environment.
 ///
-/// This is the only place that knows whether the app talks to AWS or to the
-/// in-memory `MockServer`: everything below it sees the same `APIClient`.
+/// This is the only place that knows whether the app talks to AWS (the
+/// default) or to the in-memory `MockServer` (UI tests, `-mockMode`, or no
+/// API host configured): everything below it sees the same `APIClient`.
 @MainActor
 @Observable
 final class AppContainer {
@@ -58,13 +59,61 @@ final class AppContainer {
         self.config = config
         self.router = router
 
-        let client = client ?? Self.makeClient(for: config)
-        accountRepository = AccountRepositoryImpl(client: client)
-        transactionRepository = TransactionRepositoryImpl(client: client)
-        personRepository = PersonRepositoryImpl(client: client)
-        transferRepository = TransferRepositoryImpl(client: client)
-        paymentRequestRepository = PaymentRequestRepositoryImpl(client: client)
-        payeeRepository = PayeeRepositoryImpl(client: client)
+        // Who's signed in, and how. UI tests keep the session in memory and
+        // start signed in (unless `-signedOut`); the app uses the Keychain.
+        let store: any SessionStore
+        if config.isUITesting {
+            store = InMemorySessionStore(config.startsSignedOut ? nil : MockSignInService.rafi)
+            for key in [KoshSettingsKey.hideBalances, AppSession.Keys.lockEnabled, AppSession.Keys.lockAfter] {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+        } else {
+            store = KeychainSessionStore()
+        }
+
+        // `AppSession` is made last, but the refresher must reach it when the
+        // refresh token dies. The relay is filled in once it exists.
+        let expiry = SessionExpiryRelay()
+        let urlSession = Self.makeSession(for: config)
+        let signInService: any SignInService
+        let apiClient: APIClient
+        if let client {
+            signInService = MockSignInService(delay: .zero)
+            apiClient = client
+        } else if !config.isMockMode, let baseURL = config.apiBaseURL {
+            // Live: Cognito for tokens, API Gateway for data, both over the
+            // pinned session. Sign-in asks `GET /me` whose tokens it just got.
+            let refresher = Box<TokenRefresher>()
+            let live = APIClient(
+                baseURL: baseURL,
+                transport: URLSessionTransport(session: urlSession),
+                accessToken: { try await refresher.value?.accessToken() },
+                refreshAccessToken: { try await refresher.value?.forceRefresh() }
+            )
+            signInService = CognitoSignInService(
+                region: config.cognitoRegion,
+                clientID: config.cognitoClientID,
+                urlSession: urlSession,
+                loadProfile: { token in
+                    let me = try await live.profile(accessToken: token)
+                    return .init(id: me.id, name: me.name, handle: me.handle)
+                }
+            )
+            refresher.value = TokenRefresher(store: store, service: signInService) {
+                expiry.session?.sessionExpired()
+            }
+            apiClient = live
+        } else {
+            signInService = MockSignInService(delay: config.isUITesting ? .zero : .milliseconds(400))
+            apiClient = .mock(server: MockServer(latency: config.mockLatency))
+        }
+
+        accountRepository = AccountRepositoryImpl(client: apiClient)
+        transactionRepository = TransactionRepositoryImpl(client: apiClient)
+        personRepository = PersonRepositoryImpl(client: apiClient)
+        transferRepository = TransferRepositoryImpl(client: apiClient)
+        paymentRequestRepository = PaymentRequestRepositoryImpl(client: apiClient)
+        payeeRepository = PayeeRepositoryImpl(client: apiClient)
 
         getAccounts = GetAccountsUseCase(repository: accountRepository)
         getTransactions = GetTransactionsUseCase(repository: transactionRepository)
@@ -93,22 +142,8 @@ final class AppContainer {
             getPayees: getPayees
         )
 
-        // UI tests start signed in (unless `-signedOut`), keep the session in
-        // memory, and reset display settings so runs don't leak into each other.
-        let store: any SessionStore
-        if config.isUITesting {
-            store = InMemorySessionStore(config.startsSignedOut ? nil : MockSignInService.rafi)
-            for key in [KoshSettingsKey.hideBalances, AppSession.Keys.lockEnabled, AppSession.Keys.lockAfter] {
-                UserDefaults.standard.removeObject(forKey: key)
-            }
-        } else {
-            store = KeychainSessionStore()
-        }
-        session = AppSession(
-            store: store,
-            signInService: MockSignInService(delay: config.isUITesting ? .zero : .milliseconds(400)),
-            authenticator: authenticator
-        )
+        session = AppSession(store: store, signInService: signInService, authenticator: authenticator)
+        expiry.session = session
     }
 
     /// Shown in Settings.
@@ -146,18 +181,7 @@ final class AppContainer {
         return MockModelService()
     }
 
-    /// Mock mode, or no API host configured: in-memory `MockServer` with a
-    /// short delay so loading states are visible. Otherwise the AWS API,
-    /// over a session that checks the server's key against Amazon's pins.
-    /// Access tokens are wired in M3 (Cognito login).
-    private static func makeClient(for config: AppConfig) -> APIClient {
-        guard !config.isMockMode, let baseURL = config.apiBaseURL else {
-            return .mock(server: MockServer(latency: config.mockLatency))
-        }
-        return APIClient(baseURL: baseURL, transport: URLSessionTransport(session: makeSession(for: config)))
-    }
-
-    /// The `URLSession` for every call to AWS (API Gateway now, Cognito next).
+    /// The `URLSession` for every call to AWS: API Gateway and Cognito.
     /// Pinned unless a debug build was launched with `-noPinning`.
     private static func makeSession(for config: AppConfig) -> URLSession {
         guard config.pinsCertificates else { return URLSession(configuration: .ephemeral) }
@@ -212,5 +236,22 @@ struct AppConfig: Sendable, Equatable {
         cognitoRegion = value("KoshCognitoRegion")
         cognitoUserPoolID = value("KoshCognitoUserPoolID")
         cognitoClientID = value("KoshCognitoClientID")
+    }
+}
+
+/// Lets the token refresher reach `AppSession`, which is created after it.
+@MainActor
+private final class SessionExpiryRelay {
+    weak var session: AppSession?
+}
+
+/// Set once during `AppContainer.init`, read from any task afterwards.
+private final class Box<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: Value?
+
+    var value: Value? {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
     }
 }

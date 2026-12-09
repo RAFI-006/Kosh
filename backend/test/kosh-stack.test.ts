@@ -37,7 +37,7 @@ test('app client: no secret, password sign-in only, short access tokens', () => 
   });
 });
 
-test('three Lambdas, each told which table to use', () => {
+test('seven Lambdas, each told which table to use', () => {
   template.resourcePropertiesCountIs(
     'AWS::Lambda::Function',
     {
@@ -45,23 +45,46 @@ test('three Lambdas, each told which table to use', () => {
       Architectures: ['arm64'],
       Environment: { Variables: { TABLE_NAME: Match.anyValue() } },
     },
-    3,
+    7,
   );
 });
 
-test('the Lambdas may only read the table', () => {
+// Policies are named after the Lambda's role, e.g. ProfileServiceRoleDefaultPolicy….
+function dynamoActions(lambdaId: string): string[] {
   const policies = template.findResources('AWS::IAM::Policy');
-  const actions = Object.values(policies).flatMap((p: any) =>
-    p.Properties.PolicyDocument.Statement.flatMap((s: any) => [s.Action].flat()),
-  );
-  expect(actions.some((a: string) => a.startsWith('dynamodb:'))).toBe(true);
-  for (const write of ['dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem']) {
-    expect(actions).not.toContain(write);
+  return Object.entries(policies)
+    .filter(([logicalId]) => logicalId.startsWith(`${lambdaId}ServiceRole`))
+    .flatMap(([, p]: [string, any]) =>
+      p.Properties.PolicyDocument.Statement.flatMap((s: any) => [s.Action].flat()),
+    )
+    .filter((a: string) => a.startsWith('dynamodb:'));
+}
+
+test('read-only Lambdas may only read the table', () => {
+  for (const id of ['Profile', 'Accounts', 'Transactions', 'People']) {
+    const actions = dynamoActions(id);
+    expect(actions.length).toBeGreaterThan(0);
+    for (const write of ['dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem']) {
+      expect(actions).not.toContain(write);
+    }
   }
 });
 
-test('API routes for sign-in and the dashboard', () => {
-  for (const route of ['GET /me', 'GET /accounts', 'GET /transactions']) {
+test('payees, transfers and requests may write', () => {
+  for (const id of ['Payees', 'Transfers', 'Requests']) {
+    expect(dynamoActions(id)).toContain('dynamodb:PutItem');
+  }
+});
+
+test('every API route the app calls', () => {
+  const all = [
+    'GET /me', 'GET /accounts', 'GET /transactions',
+    'GET /payees', 'POST /payees', 'GET /people', 'GET /people/{id}/activity',
+    'POST /transfers',
+    'GET /requests', 'POST /requests', 'POST /requests/{id}/pay', 'POST /requests/{id}/decline',
+  ];
+  template.resourceCountIs('AWS::ApiGatewayV2::Route', all.length);
+  for (const route of all) {
     template.hasResourceProperties('AWS::ApiGatewayV2::Route', { RouteKey: route });
   }
 });

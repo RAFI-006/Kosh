@@ -83,23 +83,50 @@ public final class AppSession {
 
     // MARK: - Sign in and out
 
-    public func signIn() async {
-        guard phase == .signedOut, !isSigningIn else { return }
+    /// Returns whether it worked, so the screen can clear the password if not.
+    @discardableResult
+    public func signIn(username: String, password: String) async -> Bool {
+        let username = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard phase == .signedOut, !isSigningIn else { return false }
+        guard !username.isEmpty, !password.isEmpty else {
+            message = "Enter your username and password."
+            return false
+        }
         isSigningIn = true
         message = nil
         defer { isSigningIn = false }
         do {
-            let session = try await signInService.signIn()
+            let session = try await signInService.signIn(username: username, password: password)
             try store.save(session)
             self.session = session
             // You just proved who you are; no need to unlock as well.
             phase = .unlocked
+            return true
+        } catch SignInError.incorrectCredentials {
+            message = "Incorrect username or password."
         } catch {
             message = "We couldn't sign you in. Check your connection and try again."
         }
+        return false
     }
 
     public func signOut() {
+        // Kill the refresh token on the server too, so a copy of it is useless.
+        if let ended = store.load() {
+            Task { [signInService] in await signInService.signOut(ended) }
+        }
+        endSession()
+    }
+
+    /// The refresh token stopped working (30 days passed, or it was revoked):
+    /// back to sign-in, with a word on why.
+    public func sessionExpired() {
+        guard phase != .signedOut else { return }
+        endSession()
+        message = "Your session expired. Sign in again."
+    }
+
+    private func endSession() {
         store.clear()
         session = nil
         message = nil
