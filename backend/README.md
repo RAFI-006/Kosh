@@ -1,6 +1,6 @@
 # Kosh backend
 
-AWS CDK app (TypeScript) for Kosh. It will hold Cognito (sign-in), API Gateway,
+AWS CDK app (TypeScript) for Kosh: Cognito (sign-in), API Gateway,
 one Lambda per area (accounts, transfers, payees, …) and DynamoDB.
 See [docs/PROJECT.md](../docs/PROJECT.md) for the design.
 
