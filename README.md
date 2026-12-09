@@ -6,11 +6,7 @@ You add payees (name, account number, IFSC), send money to them, request money, 
 
 > **Status legend** used in this README
 > ✅ built and working · 🧱 placeholder in code (type exists, logic to come) · 🗓️ planned, not in code yet
-KoshStack.ApiHost = 6d4x9tzaol.execute-api.ap-south-1.amazonaws.com
-KoshStack.ApiUrl = https://6d4x9tzaol.execute-api.ap-south-1.amazonaws.com
-KoshStack.TableName = KoshStack-TableCD117FA1-BMYQDWDV8E60
-KoshStack.UserPoolClientId = 3d98v2t6e02c5hvjgmonlipbdh
-KoshStack.UserPoolId = ap-south-1_CKZCfXVRF
+
 ---
 
 ## Contents
