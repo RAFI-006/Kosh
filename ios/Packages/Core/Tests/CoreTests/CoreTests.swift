@@ -137,3 +137,18 @@ struct AppSessionTests {
         #expect(store.load() == nil)
     }
 }
+
+@Suite struct SecurityMonitorTests {
+    @Test func reportsAttachedDebugger() {
+        #expect(SecurityMonitor(isDebuggerAttached: { true }).currentRisks() == [.debuggerAttached])
+    }
+
+    @Test func reportsNothingWhenClean() {
+        #expect(SecurityMonitor(isDebuggerAttached: { false }).currentRisks().isEmpty)
+    }
+
+    @Test func kernelCheckRuns() {
+        // Whatever the answer under the test runner, the sysctl call must not crash.
+        _ = SecurityMonitor.processIsTraced()
+    }
+}

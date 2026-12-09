@@ -120,6 +120,14 @@ struct RootView: View {
                 PrivacyCover()
             }
         }
+        // Above everything, including sign-in: the user decides before using Kosh.
+        .overlay {
+            if container.showsDebugWarning {
+                DebugWarningView { container.showsDebugWarning = false }
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: container.showsDebugWarning)
         .onChange(of: scenePhase) { old, new in
             if new == .background { session.didEnterBackground() }
             if new == .active && old == .background { session.willEnterForeground() }

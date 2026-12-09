@@ -44,6 +44,9 @@ final class AppContainer {
     let authenticator: any UserAuthenticator
     /// Signed out, locked or unlocked: what the app shows.
     let session: AppSession
+    /// True while the "device is in debug mode" warning should cover the app.
+    /// Set at launch from `SecurityMonitor`; cleared when the user continues.
+    var showsDebugWarning: Bool
 
     // Assistant
     /// Apple's on-device model where the phone has it, else the demo model.
@@ -76,6 +79,9 @@ final class AppContainer {
         addPayee = AddPayeeUseCase(repository: payeeRepository)
 
         authenticator = config.isUITesting ? ApprovingAuthenticator() : BiometricAuthenticator()
+
+        showsDebugWarning = config.checksDebugger
+            && SecurityMonitor().currentRisks().contains(.debuggerAttached)
 
         model = Self.makeModel(for: config)
         assistantTools = AssistantTools(
@@ -176,6 +182,9 @@ struct AppConfig: Sendable, Equatable {
     /// Off only in debug builds launched with `-noPinning`, so a proxy like
     /// Proxyman can read the traffic. Release builds always pin.
     let pinsCertificates: Bool
+    /// Warn at launch if a debugger is attached. Off under `-uiTesting`, and
+    /// in debug builds launched with `-noDebugWarning` (Xcode always attaches one).
+    let checksDebugger: Bool
     /// Delay per mock response. Zero under `-uiTesting` so UI tests run fast.
     let mockLatency: Duration
     let apiBaseURL: URL?
@@ -193,8 +202,10 @@ struct AppConfig: Sendable, Equatable {
         startsSignedOut = arguments.contains("-signedOut")
         #if DEBUG
         pinsCertificates = !arguments.contains("-noPinning")
+        checksDebugger = !isUITesting && !arguments.contains("-noDebugWarning")
         #else
         pinsCertificates = true
+        checksDebugger = !isUITesting
         #endif
         mockLatency = isUITesting ? .zero : .milliseconds(300)
         apiBaseURL = host.isEmpty ? nil : URL(string: "https://\(host)")
