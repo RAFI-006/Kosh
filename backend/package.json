@@ -5,9 +5,11 @@
     "build": "tsc",
     "watch": "tsc -w",
     "test": "jest",
-    "cdk": "cdk"
+    "cdk": "cdk",
+    "seed": "tsx seed/seed.ts"
   },
   "devDependencies": {
+    "@aws-sdk/client-cloudformation": "^3.1187.0",
     "@swc/core": "^1.15.0",
     "@swc/jest": "^0.2.39",
     "@types/aws-lambda": "^8.10.164",
